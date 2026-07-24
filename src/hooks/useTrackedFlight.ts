@@ -10,6 +10,11 @@ import {
   type FlightPosition,
 } from "../data/flightLookup";
 import { gatePosition } from "../data/gates";
+import {
+  loadTrackedSnapshot,
+  saveTrackedSnapshot,
+  type TrackedSnapshot,
+} from "../data/trackedStore";
 import { useFlightRoute } from "./useFlightRoute";
 
 /** Where the shown position comes from: our live ADS-B, the paid AeroAPI lookup (an
@@ -106,13 +111,16 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
   // Free route (airline + origin→dest, with coords) — works even while searching.
   const route = useFlightRoute(callsign ?? query).data ?? null;
 
-  // Remember the last live ADS-B fix, so a plane that drops off stays pinned (stale).
-  const lastSeen = useRef<{ ac: Aircraft; at: number } | null>(null);
-  useEffect(() => {
-    lastSeen.current = null;
-  }, [query]);
-  if (live) lastSeen.current = { ac: live, at: q.dataUpdatedAt };
-  const hasLastSeen = lastSeen.current != null;
+  // Last-known real position. Seeded synchronously from localStorage on a query change, so
+  // a refresh / permalink shows the flight where we last saw it (in flight) instead of the
+  // origin guess, then the live sources update it. Kept fresh in-session below.
+  const lastKnown = useRef<{ q: string | null | undefined; snap: TrackedSnapshot | null }>({
+    q: undefined,
+    snap: null,
+  });
+  if (lastKnown.current.q !== query) {
+    lastKnown.current = { q: query, snap: query ? loadTrackedSnapshot(query) : null };
+  }
 
   // Paid AeroAPI enrichment — one-shot, no poll. Enabled only once the ADS-B lookup has
   // settled without a live fix (so a broadcasting flight never triggers a billed call).
@@ -129,12 +137,13 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
   });
   const lookup = lookupQ.data ?? null;
 
-  // Paid position — only to pin an off-radar flight we have no ADS-B fix for at all.
+  // Paid position — to pin an off-radar flight we have no live ADS-B fix for. Fetched even
+  // when a stored snapshot exists, so a refresh refreshes the real position (not stale).
   const faId = lookup?.faFlightId ?? null;
   const posQ = useQuery({
     queryKey: ["flightPosition", faId],
     queryFn: ({ signal }) => fetchFlightPosition(faId!, signal),
-    enabled: !!faId && !live && !hasLastSeen,
+    enabled: !!faId && !live,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
     refetchInterval: false,
@@ -142,28 +151,48 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     retry: 0,
   });
 
+  // One stable identity for every non-live source, so the marker keeps the same hex +
+  // callsign (and the map doesn't re-reveal / flip labels) as the fallback shifts.
+  const id = ident ?? (query ? normalizeQuery(query) : "");
+  const lookupAc = aircraftFromPosition(posQ.data ?? null, id);
+
+  // Fold any fresh real fix (live, else an AeroAPI position) into the last-known snapshot,
+  // in memory now and persisted (below) so it survives a reload.
+  const freshFix = live ?? lookupAc;
+  if (freshFix) {
+    lastKnown.current.snap = {
+      ac: freshFix,
+      at: (live ? q.dataUpdatedAt : posQ.dataUpdatedAt) || Date.now(),
+      source: live ? "live" : "lookup",
+    };
+  }
+  useEffect(() => {
+    if (!query) return;
+    if (live) saveTrackedSnapshot(query, live, "live", q.dataUpdatedAt || Date.now());
+    else if (lookupAc) saveTrackedSnapshot(query, lookupAc, "lookup", posQ.dataUpdatedAt || Date.now());
+    // Persist on each committed fetch; the fix objects themselves are read as current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, q.dataUpdatedAt, posQ.dataUpdatedAt]);
+
+  // Display priority: live ADS-B → fresh AeroAPI fix → last-known (session or restored) →
+  // departure gate → route-origin guess.
   let aircraft: Aircraft | null = null;
   let positionSource: PositionSource | null = null;
   if (live) {
     aircraft = live;
     positionSource = "live";
-  } else if (lastSeen.current) {
-    aircraft = lastSeen.current.ac;
+  } else if (lookupAc) {
+    aircraft = lookupAc;
+    positionSource = "lookup";
+  } else if (lastKnown.current.snap) {
+    aircraft = lastKnown.current.snap.ac;
     positionSource = "last-seen";
   } else {
-    // One stable identity for every non-live source, so the marker keeps the same hex +
-    // callsign (and the map doesn't re-reveal / flip labels) as the fallback shifts from
-    // origin → gate → AeroAPI fix while data arrives.
-    const id = ident ?? (query ? normalizeQuery(query) : "");
-    const fromLookup = aircraftFromPosition(posQ.data ?? null, id);
-    // Parked before pushback: place it at the departure gate if the lookup gave one and we
-    // have its coordinates (OSM), else fall back to the airport reference point.
+    // Parked before pushback: the departure gate (OSM coords) if the lookup gave one, else
+    // the airport reference point.
     const gate = gatePosition(lookup?.origin?.icao ?? route?.origin?.icao, lookup?.gateOrigin);
     const origin = route?.origin;
-    if (fromLookup) {
-      aircraft = fromLookup;
-      positionSource = "lookup";
-    } else if (gate) {
+    if (gate) {
       aircraft = synthetic(id, gate.lat, gate.lon, { onGround: true });
       positionSource = "gate";
     } else if (origin && origin.lat != null && origin.lon != null) {
@@ -178,7 +207,7 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     route,
     lookup,
     positionSource,
-    lastLiveAt: lastSeen.current?.at ?? null,
+    lastLiveAt: lastKnown.current.snap?.at ?? null,
     lastUpdated: q.dataUpdatedAt || null,
     error: (q.error as Error) ?? null,
   };

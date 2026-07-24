@@ -232,4 +232,24 @@ describe("TrafficBar", () => {
     expect(screen.getByText("NEAR1")).toBeInTheDocument();
     expect(screen.queryByText("FAR1")).toBeNull();
   });
+
+  it("pins the tracked flight with locate + stop actions", () => {
+    const onLocate = vi.fn();
+    const onStop = vi.fn();
+    render(
+      <TrafficBar
+        arrivals={[]}
+        departures={[]}
+        now={NOW}
+        lastUpdated={NOW}
+        tracked={{ hex: "t1", label: "OS801", secondary: "Taxiing", selected: false, onLocate, onStop }}
+      />,
+    );
+    expect(screen.getByText("OS801")).toBeInTheDocument();
+    expect(screen.getByText(/Taxiing/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /OS801/ })); // the locate row
+    expect(onLocate).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Stop tracking/i }));
+    expect(onStop).toHaveBeenCalled();
+  });
 });

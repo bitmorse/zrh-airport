@@ -30,12 +30,12 @@ export const DEFAULT_ZOOM = 4;
  */
 export const REVEAL_MAX_ZOOM = 14;
 /**
- * Reveal zoom for a *searched* flight that sits outside the field world (a plane at
- * another airport). Just under 1 — the tightest framing the field-world clamp allows
- * before the regional regime kicks in — so the map centres on the aircraft (~59 km view)
- * instead of zooming all the way out to fit both it and the home field.
+ * Reveal zoom for a *searched* flight — centres and zooms in on the aircraft itself
+ * (~6 km view) wherever it is, near the home field or at another airport. Moderate rather
+ * than max, so it frames the plane with a little context and a moving one doesn't leave
+ * the frame the instant it's revealed.
  */
-export const REGIONAL_REVEAL_ZOOM = 0.95;
+export const SEARCH_REVEAL_ZOOM = 9;
 
 export interface ViewState {
   zoom: number;
@@ -54,18 +54,15 @@ export function clampZoom(zoom: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
 }
 
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-
 /**
- * Clamp the view centre. In the *airport regime* (zoom ≥ 1) the visible box sits inside
- * the ±field world and is pinned so it never leaves it — at zoom 1 the box fills the
- * world, so the centre is 0.5 (unchanged original behaviour). Zoomed out past 1 (the
- * *regional regime*) the box is larger than the field world, so the centre may roam
- * across the pannable meta-world (the basemap) instead, out to REGIONAL_PAN either side.
+ * Clamp the view centre so the visible box stays within the pannable meta-world (the
+ * basemap: the ±field world plus REGIONAL_PAN either side). The centre may roam freely at
+ * *any* zoom — so the map is a true tracker, able to centre and zoom right in on a flight
+ * anywhere in range, not just near the home field — and only pins to 0.5 once zoomed out
+ * far enough to see the whole region. `reset()` still returns home (zoom 1, centred).
  */
 export function clampCenter(zoom: number, c: number): number {
   const half = 1 / (2 * zoom); // half the visible fraction of the (field) world
-  if (zoom >= 1) return Math.max(half, Math.min(1 - half, clamp01(c)));
   const reach = META_HALF - half; // how far the centre may leave 0.5 before the box hits the meta-edge
   if (reach <= 0) return 0.5; // zoomed out far enough to see the whole region — centre it
   return Math.max(0.5 - reach, Math.min(0.5 + reach, c));

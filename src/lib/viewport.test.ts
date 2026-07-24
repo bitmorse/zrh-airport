@@ -9,8 +9,8 @@ import {
   fitPoints,
   isPointVisible,
   panBy,
-  REGIONAL_REVEAL_ZOOM,
   REVEAL_MAX_ZOOM,
+  SEARCH_REVEAL_ZOOM,
   zoomAtPoint,
 } from "./viewport";
 
@@ -24,21 +24,17 @@ describe("clampZoom", () => {
 });
 
 describe("clampCenter", () => {
-  it("pins the centre to 0.5 at zoom 1", () => {
-    expect(clampCenter(1, 0.1)).toBeCloseTo(0.5);
-    expect(clampCenter(1, 0.9)).toBeCloseTo(0.5);
+  it("lets the centre roam at any zoom so a flight anywhere in range can be centred", () => {
+    // Zoomed in (a tracker, not locked to the home field): a plane well outside the field
+    // world can still be centred.
+    expect(clampCenter(8, 5)).toBeCloseTo(5);
+    expect(clampCenter(1, 3)).toBeCloseTo(3);
   });
-  it("keeps the visible box inside the world when zoomed in", () => {
-    // At zoom 2 the box is half the world, so centre is limited to [0.25, 0.75].
-    expect(clampCenter(2, 0)).toBeCloseTo(0.25);
-    expect(clampCenter(2, 1)).toBeCloseTo(0.75);
+  it("keeps the box within the pannable meta-world (can't pan past the basemap)", () => {
+    // A centre far beyond the region is clamped to the meta-world edge.
+    expect(clampCenter(8, 1000)).toBeLessThan(30);
   });
-  it("lets the centre roam into the regional meta-world when zoomed out past 1", () => {
-    // Below zoom 1 the field world is smaller than the viewport, so a searched flight
-    // a few hundred km away (centre well outside [0,1]) can be framed.
-    const c = clampCenter(0.2, 5);
-    expect(c).toBeGreaterThan(1); // panned beyond the field world, into the basemap
-    // At the minimum zoom the whole region is visible, so the centre pins back to 0.5.
+  it("pins to 0.5 once zoomed out far enough to see the whole region", () => {
     expect(clampCenter(MIN_ZOOM, 8)).toBeCloseTo(0.5);
   });
 });
@@ -73,12 +69,14 @@ describe("zoomAtPoint", () => {
 });
 
 describe("panBy", () => {
-  it("shifts the centre and re-clamps", () => {
+  it("shifts the centre and re-clamps to the pannable meta-world", () => {
     const panned = panBy({ zoom: 2, cx: 0.5, cy: 0.5 }, 0.25, 0);
     expect(panned.cx).toBeGreaterThan(0.5);
-    // Cannot pan past the world edge.
-    const maxed = panBy({ zoom: 2, cx: 0.5, cy: 0.5 }, 5, 0);
-    expect(maxed.cx).toBeCloseTo(0.75);
+    // Panning now roams past the field world into the basemap (a tracker), bounded only by
+    // the meta-world edge — not pinned at the old field edge of 0.75.
+    const far = panBy({ zoom: 2, cx: 0.5, cy: 0.5 }, 5, 0);
+    expect(far.cx).toBeGreaterThan(1);
+    expect(far.cx).toBeLessThan(30);
   });
 });
 
@@ -112,22 +110,20 @@ describe("fitPoints", () => {
     expect(v.zoom).toBeCloseTo(1 / 1.2, 5); // 10% margin each side → slightly out from zoom 1
   });
 
-  it("zooms out below 1 to fit a regional target far outside the field world", () => {
-    // A searched flight ~700 km east projects well beyond SVG_W; the reveal must open
-    // into the regional range rather than clamp at the field-world zoom of 1.
+  it("zooms out below 1 to fit a regional pair far outside the field world", () => {
+    // Two points ~700 km apart project well beyond SVG_W; fitting both opens below zoom 1.
     const v = fitPoints([{ x: SVG_W / 2, y: SVG_H / 2 }, { x: SVG_W * 12, y: SVG_H / 2 }], MAX_ZOOM);
     expect(v.zoom).toBeLessThan(1);
     expect(v.zoom).toBeGreaterThanOrEqual(MIN_ZOOM);
   });
 
-  it("centres on a far off-field target at the regional reveal zoom (not zoomed to the field)", () => {
-    // A plane at another airport projects well east of the field world. Capping the fit
-    // at REGIONAL_REVEAL_ZOOM keeps the map centred ON it (regional regime) instead of
-    // pinning back near the field.
-    const v = fitPoints([{ x: SVG_W * 11, y: SVG_H / 2 }], REGIONAL_REVEAL_ZOOM);
-    expect(v.zoom).toBeCloseTo(REGIONAL_REVEAL_ZOOM, 5);
+  it("zooms in on a single far target and centres on it (a tracker, not field-locked)", () => {
+    // A plane at another airport projects well east of the field world. The search reveal
+    // zooms in on it (SEARCH_REVEAL_ZOOM) and centres there — the clamp no longer pins back.
+    const v = fitPoints([{ x: SVG_W * 11, y: SVG_H / 2 }], SEARCH_REVEAL_ZOOM);
+    expect(v.zoom).toBeCloseTo(SEARCH_REVEAL_ZOOM, 5);
     const b = computeViewBox(v);
-    expect((b.x + b.w / 2) / SVG_W).toBeGreaterThan(5); // centre roamed out toward the target
+    expect((b.x + b.w / 2) / SVG_W).toBeGreaterThan(10); // centred on the far target
   });
 
   it("adapts IN toward REVEAL_MAX_ZOOM for a near-field target (the reveal fix)", () => {

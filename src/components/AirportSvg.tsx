@@ -5,8 +5,8 @@ import { useAirport } from "../hooks/useAirport";
 import type { AircraftWithAssignment } from "../hooks/useLiveTraffic";
 import { useViewport } from "../hooks/useViewport";
 import type { LatLon } from "../lib/geo";
-import { projectToSvg, inViewport, SVG_W, SVG_H } from "../lib/projection";
-import { MIN_ZOOM, REGIONAL_REVEAL_ZOOM, REVEAL_MAX_ZOOM } from "../lib/viewport";
+import { projectToSvg, SVG_W, SVG_H } from "../lib/projection";
+import { MIN_ZOOM, SEARCH_REVEAL_ZOOM } from "../lib/viewport";
 import { PlaneLayer } from "./PlaneLayer";
 import { WindChip } from "./WindChip";
 import { PoiLayer } from "./PoiLayer";
@@ -30,6 +30,7 @@ function AirportSvgImpl({
   fenceRadiusM,
   recording,
   locateNonce,
+  revealNonce,
   onLocate,
   onInteract,
   onSelect,
@@ -51,6 +52,8 @@ function AirportSvgImpl({
   fenceRadiusM?: number;
   recording?: boolean;
   locateNonce?: number;
+  /** Bumped to re-centre the selected/tracked flight on demand (board "locate" tap). */
+  revealNonce?: number;
   onLocate?: () => void;
   /** Fired when the user directly manipulates the map (pan/zoom), to mark activity. */
   onInteract?: () => void;
@@ -72,36 +75,43 @@ function AirportSvgImpl({
     centerOn(projectToSvg(airport.config.arp, userPosition));
   }, [locateNonce, userPosition, airport, centerOn]);
 
-  // When a flight is selected (tapped on the map or in a board), reveal it once —
-  // adaptively zooming in or out to frame it with the field. Afterwards leave the view
-  // put; only snap back if the plane drifts off-screen (no continuous follow).
+  const projectTarget = (hex: string) => {
+    const sel = byHex?.get(hex);
+    return sel ? projectToSvg(airport.config.arp, { lat: sel.ac.lat, lon: sel.ac.lon }) : null;
+  };
+
+  // When a flight is selected, reveal it once. A searched flight is centred and zoomed in
+  // on *itself* wherever it is (the map is a tracker, not bound to the home field); a
+  // tapped local plane is framed with the field, snapping back once if it drifts off.
   const focusedHex = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedHex) {
       focusedHex.current = null;
       return;
     }
-    const sel = byHex?.get(selectedHex);
-    if (!sel) return; // not in this poll yet — retry on the next
-    const target = projectToSvg(airport.config.arp, { lat: sel.ac.lat, lon: sel.ac.lon });
-    // A searched flight is framed on *itself*, not with the home field — otherwise a plane
-    // at another airport forces the map to zoom right out to fit both. When it's off the
-    // field world entirely, drop to a regional zoom so we can actually centre on it.
-    const reveal = () => {
-      if (selectedHex === searchedHex) {
-        const offField = !inViewport(target, SVG_W * 0.05);
-        centerOn(target, offField ? REGIONAL_REVEAL_ZOOM : REVEAL_MAX_ZOOM);
-      } else {
-        focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 });
-      }
-    };
+    const target = projectTarget(selectedHex);
+    if (!target) return; // not in this poll yet — retry on the next
+    const searched = selectedHex === searchedHex;
     if (focusedHex.current !== selectedHex) {
       focusedHex.current = selectedHex; // new selection → reveal
-      reveal();
-    } else if (!isTargetVisible(target)) {
-      reveal(); // drifted off-screen → snap back once
+      if (searched) centerOn(target, SEARCH_REVEAL_ZOOM);
+      else focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 });
+    } else if (!searched && !isTargetVisible(target)) {
+      focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 }); // local plane drifted off — snap back
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedHex, searchedHex, byHex, airport, focusOn, centerOn, isTargetVisible]);
+
+  // "Locate" from the board's pinned row: re-centre the tracked flight on demand, even if
+  // it's already selected (e.g. after the user panned away or watched other traffic).
+  const locatedNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (revealNonce == null || revealNonce === locatedNonce.current || !selectedHex) return;
+    locatedNonce.current = revealNonce;
+    const target = projectTarget(selectedHex);
+    if (target) centerOn(target, SEARCH_REVEAL_ZOOM);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealNonce, selectedHex, byHex, airport, centerOn]);
 
   return (
     <div className="relative h-full w-full">

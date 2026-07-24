@@ -6,7 +6,57 @@ import { buildQueues } from "../domain/queue";
 import { useFlightRoute } from "../hooks/useFlightRoute";
 import { formatDuration, formatEta, routePairText } from "../lib/format";
 import { elapsedSec } from "../lib/reckon";
-import { LandingIcon, PlaneIcon, SquareIcon, TakeoffIcon } from "./icons";
+import { CloseIcon, LandingIcon, PlaneIcon, SearchIcon, SquareIcon, TakeoffIcon } from "./icons";
+
+/** The searched/tracked flight, pinned to the board so it's always reachable. */
+export interface TrackedBar {
+  hex: string;
+  label: string;
+  secondary?: string;
+  selected: boolean;
+  /** Select + re-centre the map on it (works even when it's already selected). */
+  onLocate: () => void;
+  /** Stop tracking it (remove the pin). */
+  onStop: () => void;
+}
+
+/** Pinned row for the tracked flight — a fixed anchor to re-find it after panning away
+ *  or watching other traffic. Tap to locate/re-centre; ✕ to stop tracking. */
+function TrackedRow({ tracked }: { tracked: TrackedBar }) {
+  return (
+    <div
+      className={`relative flex items-center gap-2 pr-1.5 pl-3.5 ${
+        tracked.selected ? "bg-surface-container" : "bg-surface-container-highest"
+      }`}
+    >
+      {tracked.selected && <span aria-hidden className="absolute inset-y-0 left-0 w-[3px] bg-primary" />}
+      <button
+        type="button"
+        onClick={tracked.onLocate}
+        aria-pressed={tracked.selected}
+        title="Show the tracked flight on the map"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
+      >
+        <span aria-hidden className="flex items-center text-primary">
+          <SearchIcon size={14} />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs">
+          <span className="font-semibold text-on-surface">{tracked.label}</span>
+          {tracked.secondary && <span className="text-muted"> · {tracked.secondary}</span>}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={tracked.onStop}
+        aria-label="Stop tracking this flight"
+        title="Stop tracking"
+        className="shrink-0 p-1.5 text-muted hover:bg-surface-container hover:text-on-surface"
+      >
+        <CloseIcon size={14} />
+      </button>
+    </div>
+  );
+}
 
 /** Join short glanceable tokens with a middot, dropping empties. */
 const secondaryOf = (...parts: (string | null | undefined)[]) =>
@@ -161,6 +211,7 @@ export function TrafficBar({
   stale,
   selectedHex,
   selectedStatus,
+  tracked,
   onSelect,
 }: {
   arrivals: Arrival[];
@@ -173,6 +224,8 @@ export function TrafficBar({
   selectedHex?: string | null;
   /** Meaningful phase phrase for the selected aircraft, for its orphan board row. */
   selectedStatus?: FlightStatus | null;
+  /** The searched flight, pinned to the top of the board (null when not tracking). */
+  tracked?: TrackedBar | null;
   onSelect?: (hex: string) => void;
 }) {
   const typeOf = (hex: string) => byHex?.get(hex)?.ac.type ?? null;
@@ -181,6 +234,8 @@ export function TrafficBar({
 
   return (
     <div className="w-full divide-y divide-border overflow-hidden border border-border bg-surface-container-low">
+      {tracked && <TrackedRow tracked={tracked} />}
+
       {queues.arrivals.length > 0 ? (
         queues.arrivals.map((a) => (
           <ArrivalRow

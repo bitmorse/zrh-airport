@@ -57,7 +57,7 @@ import { useGeoWatch, type GeoFix } from "./hooks/useGeoWatch";
 import { useLiveTraffic, type AircraftWithAssignment } from "./hooks/useLiveTraffic";
 import { useNoiseRecorder, type Recording } from "./hooks/useNoiseRecorder";
 import { useNow } from "./hooks/useNow";
-import { useTrackedFlight } from "./hooks/useTrackedFlight";
+import { useTrackedFlight, type TrackedFlight } from "./hooks/useTrackedFlight";
 import { FlightSearch } from "./components/FlightSearch";
 import { assignRunway } from "./domain/assignRunway";
 import { buildFlightStates, type FlightState } from "./domain/flightState";
@@ -72,6 +72,26 @@ import {
   SoundOffIcon,
   SoundOnIcon,
 } from "./components/icons";
+
+/** A short status word for the tracked flight's pinned board row. */
+function trackedBarSecondary(t: TrackedFlight): string {
+  if (!t.aircraft) return "Searching…";
+  if (t.lookup?.status) return t.lookup.status;
+  switch (t.positionSource) {
+    case "live":
+      return "Live";
+    case "lookup":
+      return "Live position";
+    case "gate":
+      return "At the gate";
+    case "last-seen":
+      return "Last seen";
+    case "origin":
+      return "Not departed";
+    default:
+      return "Tracking";
+  }
+}
 
 export default function App() {
   const [settings, updateSettings] = useSettings();
@@ -94,9 +114,11 @@ export default function App() {
   selectedHexRef.current = selectedHex;
   const selSourceRef = useRef<"user" | "auto" | null>(null);
   const lastUserAtRef = useRef(Date.now());
-  // Kept current for stable callbacks (clearSelection) that read them without re-binding.
+  // Kept current for stable callbacks (clearSelection / locate / stop) that read them
+  // without re-binding.
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const trackedHexRef = useRef<string | null>(null);
 
   const handleSelect = useCallback((hex: string) => {
     const next = selectedHexRef.current === hex ? null : hex;
@@ -141,10 +163,31 @@ export default function App() {
   // best-guess at the route origin (see useTrackedFlight).
   const [followQuery, setFollowQuery] = useState<string | null>(null);
   followQueryRef.current = followQuery;
+  const [locateFlightNonce, setLocateFlightNonce] = useState(0);
   const tracked = useTrackedFlight(followQuery);
   const enterFollow = useCallback((q: string) => {
     setFollowQuery(q);
     writeFollowLink(q);
+  }, []);
+  // Re-select + re-centre the tracked flight (board "locate" tap) — works even if it's
+  // already selected but the user has panned away or been watching other traffic.
+  const locateTracked = useCallback(() => {
+    const h = trackedHexRef.current;
+    if (!h) return;
+    selSourceRef.current = "user";
+    lastUserAtRef.current = Date.now();
+    setSelectedHex(h);
+    setLocateFlightNonce((n) => n + 1);
+  }, []);
+  // Stop tracking (board ✕): drop the pin + follow link, deselecting only if the tracked
+  // flight was the current selection (leave an unrelated selection alone).
+  const stopTracking = useCallback(() => {
+    setFollowQuery(null);
+    writeAirportLink(settingsRef.current.airport);
+    if (selectedHexRef.current === trackedHexRef.current) {
+      selSourceRef.current = null;
+      setSelectedHex(null);
+    }
   }, []);
 
   // Deep-link on load: ?flight/hex/reg → follow that flight; else ?airport selects one.
@@ -177,12 +220,31 @@ export default function App() {
   }, [trackedAc, traffic.byHex, airport]);
 
   const trackedHex = trackedAc?.hex ?? null;
+  trackedHexRef.current = trackedHex;
   // Dash the marker for guessed positions (last-seen / gate / origin); an AeroAPI "lookup"
   // fix is a real position, so it draws solid.
   const searchEstimated =
     tracked.positionSource === "last-seen" ||
     tracked.positionSource === "gate" ||
     tracked.positionSource === "origin";
+
+  // The tracked flight, pinned to the board so it's always reachable (click to locate,
+  // ✕ to stop). Null when not tracking.
+  const trackedBar =
+    followQuery && trackedHex
+      ? {
+          hex: trackedHex,
+          label:
+            tracked.route?.flightIata ??
+            tracked.lookup?.identIata ??
+            tracked.callsign ??
+            followQuery,
+          secondary: trackedBarSecondary(tracked),
+          selected: selectedHex === trackedHex,
+          onLocate: locateTracked,
+          onStop: stopTracking,
+        }
+      : null;
   const mapAircraft = useMemo<AircraftWithAssignment[]>(
     () =>
       trackedFlight
@@ -762,6 +824,7 @@ export default function App() {
           stale={stale}
           selectedHex={selectedHex}
           selectedStatus={selectedStatus}
+          tracked={trackedBar}
           onSelect={handleSelect}
         />
       </div>
@@ -782,6 +845,7 @@ export default function App() {
             fenceRadiusM={settings.geofenceRadiusM}
             recording={recorder.isRecording}
             locateNonce={locateNonce}
+            revealNonce={locateFlightNonce}
             onLocate={onLocate}
             onInteract={markUserActivity}
             onSelect={handleSelect}
@@ -802,6 +866,7 @@ export default function App() {
               stale={stale}
               selectedHex={selectedHex}
               selectedStatus={selectedStatus}
+              tracked={trackedBar}
               onSelect={handleSelect}
             />
           </div>
