@@ -7,7 +7,7 @@ import { useViewport } from "../hooks/useViewport";
 import type { LatLon } from "../lib/geo";
 import { projectToSvg, SVG_W, SVG_H } from "../lib/projection";
 import { reckonPosition } from "../lib/reckon";
-import { MIN_ZOOM, SEARCH_REVEAL_ZOOM } from "../lib/viewport";
+import { MAX_ZOOM, MIN_ZOOM, SEARCH_REVEAL_ZOOM } from "../lib/viewport";
 import { GateLayer } from "./GateLayer";
 import { PlaneLayer } from "./PlaneLayer";
 import { WindChip } from "./WindChip";
@@ -259,7 +259,7 @@ function AirportSvgImpl({
       {wind && <WindChip wind={wind} />}
 
       <div className="absolute left-2 top-2 flex flex-col gap-1">
-        <ZoomButton label="Zoom in" onClick={zoomIn} disabled={zoom >= 8}>
+        <ZoomButton label="Zoom in" onClick={zoomIn} disabled={zoom >= MAX_ZOOM * 0.99}>
           <ZoomInIcon size={18} />
         </ZoomButton>
         <ZoomButton label="Zoom out" onClick={zoomOut} disabled={zoom <= MIN_ZOOM * 1.001}>

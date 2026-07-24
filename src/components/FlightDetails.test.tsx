@@ -123,6 +123,38 @@ describe("FlightDetails route sanity-check", () => {
     expect(screen.getByText(/FlightAware/)).toBeInTheDocument(); // source line
   });
 
+  it("counts down to the runway (live ADS-B), not the gate, for a flight on approach", () => {
+    // Route destination with coordinates so the live ETA to the field can be computed.
+    h.route = { ...madToZrh, destination: { ...madToZrh.destination, lat: 47.4647, lon: 8.5492 } };
+    const base = item(-700).ac;
+    const ac: Aircraft = { ...base, lat: 47.55, lon: 8.6, gs: 150, track: 200 }; // ~5 NM out
+    const gateIso = new Date(Date.now() + 12 * 60_000).toISOString(); // gate/block-in ~12 min later
+    render(
+      <AirportContext.Provider value={AP}>
+        <FlightDetails
+          item={{ ac, assignment: null }}
+          status={{ label: null }}
+          lastUpdated={Date.now()}
+          fixAt={Date.now()}
+          lookup={{
+            destination: { icao: "LSZH", iata: "ZRH", name: "Zurich", city: "Zurich" },
+            gateDestination: "A34",
+            scheduledIn: gateIso,
+            estimatedIn: gateIso,
+          } as unknown as Parameters<typeof FlightDetails>[0]["lookup"]}
+          cockpitActive={false}
+          cockpitAudio={false}
+          onClear={() => {}}
+        />
+      </AirportContext.Provider>,
+    );
+    // Headline is the touchdown countdown (a couple of minutes), never the ~12 min gate time.
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/Land(s|ing) ZRH/);
+    expect(screen.queryByText(/Arrives ZRH in/)).toBeNull();
+    // The gate/block-in time is still shown, explicitly labelled as the gate.
+    expect(screen.getByText(/gate A34/i)).toBeInTheDocument();
+  });
+
   it("shows the flight number + type in the header and airline · callsign · reg once each", () => {
     renderCard(item(-800));
     expect(screen.getByText("UX81TY")).toBeInTheDocument(); // IATA flight number (header, once)

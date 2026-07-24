@@ -76,15 +76,18 @@ import {
   SoundOnIcon,
 } from "./components/icons";
 
-/** Live countdown to landing for the tracked flight's pinned row — from the flight-status
- *  estimated arrival (delay-aware), else the great-circle ETA. Formatted like the arrival
- *  rows (mm:ss / "landing"). Null when there's nothing to count down to. */
+/** Live countdown to **landing** (wheels-on) for the tracked flight's pinned row, so it
+ *  matches the arrival rows rather than the gate time. Data priority: the live ADS-B ETA
+ *  (freshest, same source the arrival rows use), then FlightAware's *estimated-on* = wheels
+ *  down. Deliberately NOT the "…In" (gate/block-in) time — that's ~taxi minutes later and
+ *  belongs to a separate "at gate" readout. Null on the ground or with nothing to count. */
 function trackedCountdown(t: TrackedFlight, nowMs: number): { time: string; timeClass: string } | null {
-  const iso = t.lookup?.actualIn ?? t.lookup?.estimatedIn ?? t.lookup?.scheduledIn;
-  let arriveMs = iso ? Date.parse(iso) : NaN;
+  if (t.aircraft?.onGround) return null; // already down — the row shows its status instead
+  const eta = etaToDestination(t.aircraft, t.route?.destination, nowMs);
+  let arriveMs = eta ? eta.arriveAtMs : NaN;
   if (!Number.isFinite(arriveMs)) {
-    const eta = etaToDestination(t.aircraft, t.route?.destination, nowMs);
-    arriveMs = eta ? eta.arriveAtMs : NaN;
+    const onIso = t.lookup?.estimatedOn ?? t.lookup?.scheduledOn; // wheels-on, not gate
+    arriveMs = onIso ? Date.parse(onIso) : NaN;
   }
   if (!Number.isFinite(arriveMs)) return null;
   const remS = (arriveMs - nowMs) / 1000;

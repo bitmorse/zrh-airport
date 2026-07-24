@@ -61,7 +61,9 @@ function MotionReadout({
       {altText}
       {" · "}
       {ac.gs != null ? formatSpeed(ac.gs, units) : "—"}
-      {ageSec != null && <span className="text-muted"> · {formatAge(ageSec)} old</span>}
+      {ageSec != null && (
+        <span className="text-muted"> · {ageSec < 2 ? "live" : `${formatAge(ageSec)} old`}</span>
+      )}
     </p>
   );
 }
@@ -162,25 +164,43 @@ export function FlightDetails({
   const dCode =
     r?.destination?.iata ?? r?.destination?.icao ?? lookup?.destination?.iata ?? lookup?.destination?.icao ?? null;
   const depTime = fmtTime(lookup?.actualOut ?? lookup?.estimatedOut ?? lookup?.scheduledOut);
-  const arrIso = lookup?.actualIn ?? lookup?.estimatedIn ?? lookup?.scheduledIn;
-  const eta = etaToDestination(ac, r?.destination, now);
-  const arrTime = fmtTime(arrIso) ?? (eta ? localHhmm(eta.arriveAtMs) : null);
+
+  // Two distinct arrival moments — FlightAware "…On" is wheels-on (touchdown); "…In" is
+  // gate/block-in, taxi minutes later. The headline counts down to the *landing*; the route
+  // strip's arrival time is the *gate* time (labelled as such), so both read unambiguously.
+  const onIso = lookup?.actualOn ?? lookup?.estimatedOn ?? lookup?.scheduledOn;
+  const inIso = lookup?.actualIn ?? lookup?.estimatedIn ?? lookup?.scheduledIn;
+  // Live ADS-B ETA to the field — freshest touchdown estimate, so it wins over the schedule
+  // (the data-priority the radar earns), and matches the board's arrival countdown.
+  const landEta = etaToDestination(ac, r?.destination, now);
+  const onMs = onIso ? Date.parse(onIso) : NaN;
+  const inMs = inIso ? Date.parse(inIso) : NaN;
   const depDelay = delayMin(lookup?.departureDelay);
   const arrDelay = delayMin(lookup?.arrivalDelay);
 
-  // Delay-aware arrival headline: prefer the flight-status estimated arrival (accounts for
-  // routing, descent and delays); fall back to the live great-circle ETA, then the phase.
-  const arrMs = arrIso ? Date.parse(arrIso) : NaN;
+  // Route-strip arrival = gate/block-in time when known (that's the "arrives at gate" moment
+  // people read a flight board for), else the live touchdown estimate. `arrIsGate` drives
+  // the caption so a live estimate isn't mislabelled as a gate time.
+  const arrIsGate = Number.isFinite(inMs);
+  const arrTime = fmtTime(inIso) ?? (landEta ? localHhmm(landEta.arriveAtMs) : null);
+
+  // Touchdown-focused headline, by data priority: landed/blocked facts → live ADS-B
+  // countdown to the runway → FlightAware wheels-on estimate (off-radar) → gate time only as
+  // a last resort → the phase word.
   let headline: string;
-  if (dCode && Number.isFinite(arrMs)) {
-    const remS = (arrMs - now) / 1000;
-    headline = lookup?.actualIn
-      ? `Arrived ${dCode}`
-      : remS <= 60
-        ? `Arriving ${dCode}`
-        : `Arrives ${dCode} in ${humanDuration(remS)}`;
-  } else if (eta && dCode) {
-    headline = `Arrives ${dCode} in ${humanDuration(eta.etaSec)}`;
+  if (lookup?.actualIn) {
+    headline = dCode ? `Arrived ${dCode}` : "Arrived"; // blocked in at the gate
+  } else if (lookup?.actualOn && ac.onGround) {
+    headline = dCode ? `Landed ${dCode}` : "Landed"; // wheels down, taxiing to the gate
+  } else if (!ac.onGround && landEta && dCode) {
+    headline =
+      landEta.etaSec <= 75 ? `Landing ${dCode}` : `Lands ${dCode} in ${humanDuration(landEta.etaSec)}`;
+  } else if (!ac.onGround && Number.isFinite(onMs) && dCode) {
+    const remS = (onMs - now) / 1000;
+    headline = remS <= 60 ? `Landing ${dCode}` : `Lands ${dCode} in ${humanDuration(remS)}`;
+  } else if (Number.isFinite(inMs) && dCode) {
+    const remS = (inMs - now) / 1000;
+    headline = remS <= 60 ? `Arriving ${dCode}` : `Arrives ${dCode} in ${humanDuration(remS)}`;
   } else {
     const phase = status?.label ?? (ac.onGround ? "on the ground" : "airborne");
     headline = phase.charAt(0).toUpperCase() + phase.slice(1);
@@ -224,19 +244,37 @@ export function FlightDetails({
         units={units}
       />
 
-      {/* Origin → destination with times (no DEPARTS/ARRIVES labels — the arrow says it). */}
+      {/* Origin → destination with times (no DEPARTS/ARRIVES labels — the arrow says it).
+          The arrival time is the gate/block-in moment (captioned), distinct from the landing
+          countdown above; captions also surface the departure/arrival gate when known. */}
       {(oCode || dCode) && (
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2 font-mono text-sm">
-          <span className="whitespace-nowrap">
-            <span className="font-semibold text-status-arrival">{oCode ?? "—"}</span>
-            {depTime && <span className="ml-1.5 text-on-surface-variant">{depTime}</span>}
-            {depDelay != null && <span className="ml-1 text-[11px] text-status-alert">+{depDelay}m</span>}
+        <div className="mt-3 flex items-start justify-between gap-2 border-t border-border pt-2 font-mono text-sm">
+          <span className="flex flex-col whitespace-nowrap">
+            <span>
+              <span className="font-semibold text-status-arrival">{oCode ?? "—"}</span>
+              {depTime && <span className="ml-1.5 text-on-surface-variant">{depTime}</span>}
+              {depDelay != null && <span className="ml-1 text-[11px] text-status-alert">+{depDelay}m</span>}
+            </span>
+            {lookup?.gateOrigin && (
+              <span className="text-[10px] font-normal text-muted">gate {lookup.gateOrigin}</span>
+            )}
           </span>
-          <span aria-hidden className="text-on-surface-variant">✈</span>
-          <span className="whitespace-nowrap text-right">
-            {arrTime && <span className="mr-1.5 text-status-cleared">{arrTime}</span>}
-            {arrDelay != null && <span className="mr-1 text-[11px] text-status-alert">+{arrDelay}m</span>}
-            <span className="font-semibold text-status-arrival">{dCode ?? "—"}</span>
+          <span aria-hidden className="mt-0.5 text-on-surface-variant">✈</span>
+          <span className="flex flex-col items-end whitespace-nowrap text-right">
+            <span>
+              {arrTime && <span className="mr-1.5 text-status-cleared">{arrTime}</span>}
+              {arrDelay != null && <span className="mr-1 text-[11px] text-status-alert">+{arrDelay}m</span>}
+              <span className="font-semibold text-status-arrival">{dCode ?? "—"}</span>
+            </span>
+            {arrTime && (
+              <span className="text-[10px] font-normal text-muted">
+                {arrIsGate
+                  ? lookup?.gateDestination
+                    ? `gate ${lookup.gateDestination}`
+                    : "at gate"
+                  : "est. landing"}
+              </span>
+            )}
           </span>
         </div>
       )}
