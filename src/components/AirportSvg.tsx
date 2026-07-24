@@ -83,30 +83,34 @@ function AirportSvgImpl({
     return sel ? projectToSvg(airport.config.arp, { lat: sel.ac.lat, lon: sel.ac.lon }) : null;
   };
 
-  // When a flight is selected, reveal it once. A searched flight is centred and zoomed in
-  // on *itself* wherever it is (the map is a tracker, not bound to the home field); a
-  // tapped local plane is framed with the field, snapping back once if it drifts off.
+  // Reveal a tapped *local* plane once (framed with the field), snapping back only if it
+  // drifts off. A searched/tracked flight is deliberately NOT auto-revealed here: while
+  // it's followed its hex changes as the data source shifts (off-radar guess → FlightAware
+  // → live ADS-B → merged), and re-centring on every change would make the map jump under
+  // the viewer. It's revealed only on an explicit action (search / locate → revealNonce).
   const focusedHex = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedHex) {
       focusedHex.current = null;
       return;
     }
+    if (selectedHex === searchedHex) {
+      focusedHex.current = selectedHex; // followed flight: hold the view, update silently
+      return;
+    }
     const target = projectTarget(selectedHex);
     if (!target) return; // not in this poll yet — retry on the next
-    const searched = selectedHex === searchedHex;
     if (focusedHex.current !== selectedHex) {
       focusedHex.current = selectedHex; // new selection → reveal
-      if (searched) centerOn(target, SEARCH_REVEAL_ZOOM);
-      else focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 });
-    } else if (!searched && !isTargetVisible(target)) {
-      focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 }); // local plane drifted off — snap back
+      focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 });
+    } else if (!isTargetVisible(target)) {
+      focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 }); // drifted off — snap back once
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedHex, searchedHex, byHex, airport, focusOn, centerOn, isTargetVisible]);
+  }, [selectedHex, searchedHex, byHex, airport, focusOn, isTargetVisible]);
 
-  // "Locate" from the board's pinned row: re-centre the tracked flight on demand, even if
-  // it's already selected (e.g. after the user panned away or watched other traffic).
+  // Explicit reveal for the tracked flight: the initial search and the board's "locate"
+  // tap bump this nonce. The only thing that moves the map to the followed flight.
   const locatedNonce = useRef<number | null>(null);
   useEffect(() => {
     if (revealNonce == null || revealNonce === locatedNonce.current || !selectedHex) return;

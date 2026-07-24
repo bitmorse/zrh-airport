@@ -320,14 +320,21 @@ export default function App() {
     return m;
   }, [traffic.byHex, trackedFlight]);
 
-  // When a search resolves (or its target switches from the origin guess to a live hex),
-  // select it — as a "user" pick so idle auto-select won't steal it back.
+  // Keep the tracked flight selected as its hex changes with the data source, as a "user"
+  // pick so idle auto-select won't steal it. Reveal the map ONCE per follow session (the
+  // first resolve) — afterwards the view stays put and only the data updates silently, so
+  // watching a flight doesn't make the map jump. Explicit "locate" re-centres on demand.
+  const revealedFollowRef = useRef<string | null>(null);
   useEffect(() => {
     if (!trackedHex) return;
     selSourceRef.current = "user";
     lastUserAtRef.current = Date.now();
     setSelectedHex(trackedHex);
-  }, [trackedHex]);
+    if (revealedFollowRef.current !== followQuery) {
+      revealedFollowRef.current = followQuery;
+      setLocateFlightNonce((n) => n + 1); // first reveal of this follow session
+    }
+  }, [trackedHex, followQuery]);
 
   // Gamification scores only flights the *user* actively watched, not auto-picks.
   const userSelectedHex = selSourceRef.current === "user" ? selectedHex : null;

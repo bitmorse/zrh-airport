@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Aircraft } from "../data/adsb";
 import type { FlightRoute } from "../data/flightInfo";
 import type { LatLon } from "../lib/geo";
@@ -167,9 +167,11 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
   });
 
   // One stable identity for every non-live source, so the marker keeps the same hex +
-  // callsign (and the map doesn't re-reveal / flip labels) as the fallback shifts.
+  // callsign (and the map doesn't re-reveal / flip labels) as the fallback shifts. Memoised
+  // so the synthetic aircraft keeps a stable object identity between renders (no data
+  // change → no downstream re-render), which keeps a long watch smooth.
   const id = ident ?? (query ? normalizeQuery(query) : "");
-  const lookupAc = aircraftFromPosition(posQ.data ?? null, id);
+  const lookupAc = useMemo(() => aircraftFromPosition(posQ.data ?? null, id), [posQ.data, id]);
 
   // Fold any fresh real fix (live, else an AeroAPI position) into the last-known snapshot,
   // in memory now and persisted (below) so it survives a reload.
@@ -199,6 +201,19 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, q.dataUpdatedAt, posQ.dataUpdatedAt]);
 
+  // Parked-before-pushback guess (departure gate from OSM, else the airport reference
+  // point) — memoised for a stable identity so an idle "not departed yet" flight doesn't
+  // re-render downstream on the 1 Hz clock.
+  const originIcao = lookup?.origin?.icao ?? route?.origin?.icao;
+  const guess = useMemo<{ ac: Aircraft; source: PositionSource } | null>(() => {
+    const gate = gatePosition(originIcao, lookup?.gateOrigin);
+    if (gate) return { ac: synthetic(id, gate.lat, gate.lon, { onGround: true }), source: "gate" };
+    const o = route?.origin;
+    if (o && o.lat != null && o.lon != null)
+      return { ac: synthetic(id, o.lat, o.lon, { onGround: true }), source: "origin" };
+    return null;
+  }, [originIcao, lookup?.gateOrigin, route?.origin, id]);
+
   // Display priority: live ADS-B → fresh AeroAPI fix → last-known (session or restored) →
   // departure gate → route-origin guess. `posAt` is the fix's own timestamp, so the map
   // dead-reckons from when the position was actually taken (a gate/origin guess is static
@@ -219,18 +234,9 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     aircraft = lastKnown.current.snap.ac;
     positionSource = "last-seen";
     posAt = lastKnown.current.snap.at || null;
-  } else {
-    // Parked before pushback: the departure gate (OSM coords) if the lookup gave one, else
-    // the airport reference point.
-    const gate = gatePosition(lookup?.origin?.icao ?? route?.origin?.icao, lookup?.gateOrigin);
-    const origin = route?.origin;
-    if (gate) {
-      aircraft = synthetic(id, gate.lat, gate.lon, { onGround: true });
-      positionSource = "gate";
-    } else if (origin && origin.lat != null && origin.lon != null) {
-      aircraft = synthetic(id, origin.lat, origin.lon, { onGround: true });
-      positionSource = "origin";
-    }
+  } else if (guess) {
+    aircraft = guess.ac;
+    positionSource = guess.source;
   }
 
   return {
