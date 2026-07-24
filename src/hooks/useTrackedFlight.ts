@@ -88,10 +88,15 @@ function synthetic(id: string, lat: number, lon: number, over: Partial<Aircraft>
   };
 }
 
-/** The designator to look up on AeroAPI: the resolved callsign, else a flight-number query. */
-function lookupIdent(query: string | null, callsign: string | null): string | null {
+/** The designator to look up on AeroAPI: the resolved callsign, else the searched flight
+ *  number **or registration** (AeroAPI resolves a tail number too, dashless — so a reg
+ *  search gets the same gate/schedule/status enrichment as a flight-number search). A raw
+ *  hex isn't a valid ident, so those still don't trigger a (paid) lookup. */
+export function lookupIdent(query: string | null, callsign: string | null): string | null {
   if (callsign) return callsign;
-  return query && classifyQuery(query) === "flight" ? normalizeQuery(query) : null;
+  if (!query) return null;
+  const kind = classifyQuery(query);
+  return kind === "flight" || kind === "reg" ? normalizeQuery(query) : null;
 }
 
 /**
@@ -116,9 +121,6 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
 
   const live = q.data?.aircraft ?? null;
   const callsign = q.data?.callsign ?? null;
-
-  // Free route (airline + origin→dest, with coords) — works even while searching.
-  const route = useFlightRoute(callsign ?? query).data ?? null;
 
   // Last-known real position. Seeded synchronously from localStorage on a query change, so
   // a refresh / permalink shows the flight where we last saw it (in flight) instead of the
@@ -148,6 +150,11 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     retry: 0,
   });
   const lookup = lookupQ.data ?? null;
+
+  // Free route (airline + origin→dest, with coords) — keyed by the broadcast callsign, else
+  // the callsign the AeroAPI lookup resolved (so a bare registration search still gets a
+  // full route once the lookup lands), else the raw query.
+  const route = useFlightRoute(callsign ?? lookup?.identIcao ?? query).data ?? null;
 
   // Paid position — to pin an off-radar flight we have no live ADS-B fix for. Refreshed on
   // a slow interval (just under the dead-reckoning window) so the marker glides from the
