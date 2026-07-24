@@ -9,6 +9,7 @@ import {
   fitPoints,
   isPointVisible,
   panBy,
+  REGIONAL_REVEAL_ZOOM,
   REVEAL_MAX_ZOOM,
   zoomAtPoint,
 } from "./viewport";
@@ -117,6 +118,16 @@ describe("fitPoints", () => {
     const v = fitPoints([{ x: SVG_W / 2, y: SVG_H / 2 }, { x: SVG_W * 12, y: SVG_H / 2 }], MAX_ZOOM);
     expect(v.zoom).toBeLessThan(1);
     expect(v.zoom).toBeGreaterThanOrEqual(MIN_ZOOM);
+  });
+
+  it("centres on a far off-field target at the regional reveal zoom (not zoomed to the field)", () => {
+    // A plane at another airport projects well east of the field world. Capping the fit
+    // at REGIONAL_REVEAL_ZOOM keeps the map centred ON it (regional regime) instead of
+    // pinning back near the field.
+    const v = fitPoints([{ x: SVG_W * 11, y: SVG_H / 2 }], REGIONAL_REVEAL_ZOOM);
+    expect(v.zoom).toBeCloseTo(REGIONAL_REVEAL_ZOOM, 5);
+    const b = computeViewBox(v);
+    expect((b.x + b.w / 2) / SVG_W).toBeGreaterThan(5); // centre roamed out toward the target
   });
 
   it("adapts IN toward REVEAL_MAX_ZOOM for a near-field target (the reveal fix)", () => {

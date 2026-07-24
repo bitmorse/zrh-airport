@@ -29,6 +29,13 @@ export const DEFAULT_ZOOM = 4;
  * target, out on a distant one.
  */
 export const REVEAL_MAX_ZOOM = 14;
+/**
+ * Reveal zoom for a *searched* flight that sits outside the field world (a plane at
+ * another airport). Just under 1 — the tightest framing the field-world clamp allows
+ * before the regional regime kicks in — so the map centres on the aircraft (~59 km view)
+ * instead of zooming all the way out to fit both it and the home field.
+ */
+export const REGIONAL_REVEAL_ZOOM = 0.95;
 
 export interface ViewState {
   zoom: number;

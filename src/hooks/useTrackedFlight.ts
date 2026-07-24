@@ -37,19 +37,13 @@ export interface TrackedFlight {
 // One aircraft is cheap to poll a little faster than the whole airport feed.
 const FOLLOW_POLL_MS = 6000;
 
-/** A synthetic "not airborne yet" aircraft parked at its route origin — the last-resort
- *  guess when a flight isn't broadcasting and AeroAPI has no fix either. */
-function originAircraft(query: string, callsign: string | null, route: FlightRoute): Aircraft | null {
-  const o = route.origin;
-  if (!o || o.lat == null || o.lon == null) return null;
-  return synthetic(callsign ?? normalizeQuery(query), o.lat, o.lon, { onGround: true });
-}
-
-/** An aircraft built from an AeroAPI position fix (off our ADS-B radar). */
-function aircraftFromPosition(pos: FlightPosition | null, ident: string): Aircraft | null {
+/** An aircraft built from an AeroAPI position fix (off our ADS-B radar). `id` is the
+ *  stable synthetic identity (shared across every fallback source) so the marker doesn't
+ *  churn its hex/callsign as the data source changes. */
+function aircraftFromPosition(pos: FlightPosition | null, id: string): Aircraft | null {
   if (!pos || pos.lat == null || pos.lon == null) return null;
   const onGround = pos.updateType === "X" || (pos.altitude != null && pos.altitude <= 0);
-  return synthetic(pos.ident ?? ident, pos.lat, pos.lon, {
+  return synthetic(id, pos.lat, pos.lon, {
     onGround,
     // AeroAPI altitude is in hundreds of feet / flight level — ×100 for feet.
     altFt: pos.altitude != null ? pos.altitude * 100 : null,
@@ -60,10 +54,10 @@ function aircraftFromPosition(pos: FlightPosition | null, ident: string): Aircra
 }
 
 /** A synthetic Aircraft with a non-hex id, so it never collides with a real ICAO hex. */
-function synthetic(ident: string, lat: number, lon: number, over: Partial<Aircraft>): Aircraft {
+function synthetic(id: string, lat: number, lon: number, over: Partial<Aircraft>): Aircraft {
   return {
-    hex: `est-${normalizeQuery(ident)}`,
-    flight: ident,
+    hex: `est-${normalizeQuery(id)}`,
+    flight: id,
     lat,
     lon,
     altFt: null,
@@ -157,24 +151,24 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     aircraft = lastSeen.current.ac;
     positionSource = "last-seen";
   } else {
-    const fromLookup = aircraftFromPosition(posQ.data ?? null, ident ?? query ?? "");
+    // One stable identity for every non-live source, so the marker keeps the same hex +
+    // callsign (and the map doesn't re-reveal / flip labels) as the fallback shifts from
+    // origin → gate → AeroAPI fix while data arrives.
+    const id = ident ?? (query ? normalizeQuery(query) : "");
+    const fromLookup = aircraftFromPosition(posQ.data ?? null, id);
     // Parked before pushback: place it at the departure gate if the lookup gave one and we
     // have its coordinates (OSM), else fall back to the airport reference point.
     const gate = gatePosition(lookup?.origin?.icao ?? route?.origin?.icao, lookup?.gateOrigin);
+    const origin = route?.origin;
     if (fromLookup) {
       aircraft = fromLookup;
       positionSource = "lookup";
     } else if (gate) {
-      aircraft = synthetic(callsign ?? ident ?? normalizeQuery(query ?? ""), gate.lat, gate.lon, {
-        onGround: true,
-      });
+      aircraft = synthetic(id, gate.lat, gate.lon, { onGround: true });
       positionSource = "gate";
-    } else if (route) {
-      const guess = originAircraft(query ?? "", callsign, route);
-      if (guess) {
-        aircraft = guess;
-        positionSource = "origin";
-      }
+    } else if (origin && origin.lat != null && origin.lon != null) {
+      aircraft = synthetic(id, origin.lat, origin.lon, { onGround: true });
+      positionSource = "origin";
     }
   }
 

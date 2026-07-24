@@ -60,11 +60,11 @@ describe("useTrackedFlight", () => {
     routeState.data = route; // but adsbdb knows the route
     const { result } = renderHook(() => useTrackedFlight("LX40"), { wrapper });
     await waitFor(() => expect(result.current.positionSource).toBe("origin"));
-    // Parked at the origin airport, marked as a synthetic (non-hex) id, on the ground.
+    // Parked at the origin airport, marked with a stable, query-derived synthetic id.
     expect(result.current.aircraft?.lat).toBeCloseTo(46.23);
     expect(result.current.aircraft?.lon).toBeCloseTo(6.11);
     expect(result.current.aircraft?.onGround).toBe(true);
-    expect(result.current.aircraft?.hex.startsWith("est-")).toBe(true);
+    expect(result.current.aircraft?.hex).toBe("est-LX40");
   });
 
   it("pins an off-radar flight from the paid AeroAPI position when ADS-B has nothing", async () => {
@@ -86,6 +86,9 @@ describe("useTrackedFlight", () => {
     expect(result.current.aircraft?.lat).toBeCloseTo(47.46);
     expect(result.current.aircraft?.altFt).toBe(300); // ×100 unit conversion
     expect(result.current.lookup?.status).toBe("Taxiing");
+    // Same stable id as the origin/gate fallbacks (query-derived), not the AeroAPI ident —
+    // so the map marker doesn't churn its hex as the source shifts.
+    expect(result.current.aircraft?.hex).toBe("est-LX40");
   });
 
   it("stays empty while searching with no route to guess from", async () => {

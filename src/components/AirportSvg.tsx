@@ -5,8 +5,8 @@ import { useAirport } from "../hooks/useAirport";
 import type { AircraftWithAssignment } from "../hooks/useLiveTraffic";
 import { useViewport } from "../hooks/useViewport";
 import type { LatLon } from "../lib/geo";
-import { projectToSvg, SVG_W, SVG_H } from "../lib/projection";
-import { MIN_ZOOM } from "../lib/viewport";
+import { projectToSvg, inViewport, SVG_W, SVG_H } from "../lib/projection";
+import { MIN_ZOOM, REGIONAL_REVEAL_ZOOM, REVEAL_MAX_ZOOM } from "../lib/viewport";
 import { PlaneLayer } from "./PlaneLayer";
 import { WindChip } from "./WindChip";
 import { PoiLayer } from "./PoiLayer";
@@ -84,14 +84,24 @@ function AirportSvgImpl({
     const sel = byHex?.get(selectedHex);
     if (!sel) return; // not in this poll yet — retry on the next
     const target = projectToSvg(airport.config.arp, { lat: sel.ac.lat, lon: sel.ac.lon });
-    const fieldCenter = { x: SVG_W / 2, y: SVG_H / 2 };
+    // A searched flight is framed on *itself*, not with the home field — otherwise a plane
+    // at another airport forces the map to zoom right out to fit both. When it's off the
+    // field world entirely, drop to a regional zoom so we can actually centre on it.
+    const reveal = () => {
+      if (selectedHex === searchedHex) {
+        const offField = !inViewport(target, SVG_W * 0.05);
+        centerOn(target, offField ? REGIONAL_REVEAL_ZOOM : REVEAL_MAX_ZOOM);
+      } else {
+        focusOn(target, { x: SVG_W / 2, y: SVG_H / 2 });
+      }
+    };
     if (focusedHex.current !== selectedHex) {
       focusedHex.current = selectedHex; // new selection → reveal
-      focusOn(target, fieldCenter);
+      reveal();
     } else if (!isTargetVisible(target)) {
-      focusOn(target, fieldCenter); // drifted off-screen → snap back once
+      reveal(); // drifted off-screen → snap back once
     }
-  }, [selectedHex, byHex, airport, focusOn, isTargetVisible]);
+  }, [selectedHex, searchedHex, byHex, airport, focusOn, centerOn, isTargetVisible]);
 
   return (
     <div className="relative h-full w-full">

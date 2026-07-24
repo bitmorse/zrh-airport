@@ -27,8 +27,9 @@ interface Viewport {
    * caller decides when to call it (on selection / on drift off-screen).
    */
   focusOn: (target: Pt, context?: Pt) => void;
-  /** Recenter (and adaptively zoom) on `target`, animated. */
-  centerOn: (target: Pt) => void;
+  /** Recenter (and adaptively zoom) on `target`, animated. `maxZoom` caps how far it
+   *  zooms in (a low cap frames a far, off-field target instead of over-zooming). */
+  centerOn: (target: Pt, maxZoom?: number) => void;
   /** Is `target` comfortably within the live view right now? */
   isTargetVisible: (target: Pt) => boolean;
   isDragging: boolean;
@@ -292,7 +293,7 @@ export function useViewport(
     [animateTo],
   );
   const centerOn = useCallback(
-    (target: Pt) => animateTo(fitPoints([target], REVEAL_MAX_ZOOM)),
+    (target: Pt, maxZoom: number = REVEAL_MAX_ZOOM) => animateTo(fitPoints([target], maxZoom)),
     [animateTo],
   );
   // Tighter reveal framing puts the target near the box edge (it's a bounding
