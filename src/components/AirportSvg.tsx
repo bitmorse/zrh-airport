@@ -25,6 +25,7 @@ function AirportSvgImpl({
   searchedHex,
   searchEstimated,
   trail,
+  trailBase,
   userPosition,
   heading,
   fenceRadiusM,
@@ -47,6 +48,8 @@ function AirportSvgImpl({
   /** True when the searched flight's position is a guess (last-seen / origin). */
   searchEstimated?: boolean;
   trail?: LatLon[];
+  /** Dead-reckoning base for the trail's leading end (a tracked flight's fix time). */
+  trailBase?: number;
   userPosition?: LatLon | null;
   heading?: number | null;
   fenceRadiusM?: number;
@@ -184,7 +187,7 @@ function AirportSvgImpl({
         <TrailLayer
           points={trail}
           ac={selectedHex ? byHex?.get(selectedHex)?.ac : undefined}
-          lastUpdated={lastUpdated}
+          lastUpdated={trailBase ?? lastUpdated}
         />
       )}
 

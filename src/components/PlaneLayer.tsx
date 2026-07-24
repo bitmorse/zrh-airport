@@ -42,7 +42,7 @@ function PlaneLayerImpl({
           <Plane
             key={item.ac.hex}
             item={item}
-            pos={reckonPosition(item.ac, lastUpdated, now)}
+            pos={reckonPosition(item.ac, item.posAt ?? lastUpdated, now)}
             zoom={zoom}
             selected={item.ac.hex === selectedHex}
             searched={isSearched}

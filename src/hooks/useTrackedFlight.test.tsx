@@ -80,12 +80,15 @@ describe("useTrackedFlight", () => {
       groundspeed: 15,
       heading: 120,
       updateType: "X",
+      timestamp: "2026-07-24T10:00:00Z",
     });
     const { result } = renderHook(() => useTrackedFlight("LX40"), { wrapper });
     await waitFor(() => expect(result.current.positionSource).toBe("lookup"));
     expect(result.current.aircraft?.lat).toBeCloseTo(47.46);
     expect(result.current.aircraft?.altFt).toBe(300); // ×100 unit conversion
     expect(result.current.lookup?.status).toBe("Taxiing");
+    // Reckon base is the fix's own timestamp, not the poll time.
+    expect(result.current.posAt).toBe(Date.parse("2026-07-24T10:00:00Z"));
     // Same stable id as the origin/gate fallbacks (query-derived), not the AeroAPI ident —
     // so the map marker doesn't churn its hex as the source shifts.
     expect(result.current.aircraft?.hex).toBe("est-LX40");

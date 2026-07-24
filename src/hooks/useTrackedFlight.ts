@@ -39,6 +39,9 @@ export interface TrackedFlight {
   positionSource: PositionSource | null;
   /** When we last had a *live* ADS-B fix (for a "last seen 3 min ago" note); null if never. */
   lastLiveAt: number | null;
+  /** Epoch ms of the shown position's fix, for dead-reckoning from the *right* time (not
+   *  the airport feed clock). Null for a stationary guess (gate / origin). */
+  posAt: number | null;
   lastUpdated: number | null;
   error: Error | null;
 }
@@ -146,8 +149,10 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
   });
   const lookup = lookupQ.data ?? null;
 
-  // Paid position — to pin an off-radar flight we have no live ADS-B fix for. Fetched even
-  // when a stored snapshot exists, so a refresh refreshes the real position (not stale).
+  // Paid position — to pin an off-radar flight we have no live ADS-B fix for. Refreshed on
+  // a slow interval (just under the dead-reckoning window) so the marker glides from the
+  // fix and periodically snaps to fresh truth, rather than dead-reckoning forever from one
+  // stale fix. Still off-radar-only (never for a broadcasting flight).
   const faId = lookup?.faFlightId ?? null;
   const posQ = useQuery({
     queryKey: ["flightPosition", faId],
@@ -155,7 +160,8 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     enabled: !!faId && !live,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
-    refetchInterval: false,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     retry: 0,
   });
@@ -194,18 +200,25 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
   }, [query, q.dataUpdatedAt, posQ.dataUpdatedAt]);
 
   // Display priority: live ADS-B → fresh AeroAPI fix → last-known (session or restored) →
-  // departure gate → route-origin guess.
+  // departure gate → route-origin guess. `posAt` is the fix's own timestamp, so the map
+  // dead-reckons from when the position was actually taken (a gate/origin guess is static
+  // → null, no reckoning).
   let aircraft: Aircraft | null = null;
   let positionSource: PositionSource | null = null;
+  let posAt: number | null = null;
   if (live) {
     aircraft = live;
     positionSource = "live";
+    posAt = q.dataUpdatedAt || null;
   } else if (lookupAc) {
     aircraft = lookupAc;
     positionSource = "lookup";
+    const ts = posQ.data?.timestamp ? Date.parse(posQ.data.timestamp) : NaN;
+    posAt = (Number.isFinite(ts) ? ts : posQ.dataUpdatedAt) || null;
   } else if (lastKnown.current.snap) {
     aircraft = lastKnown.current.snap.ac;
     positionSource = "last-seen";
+    posAt = lastKnown.current.snap.at || null;
   } else {
     // Parked before pushback: the departure gate (OSM coords) if the lookup gave one, else
     // the airport reference point.
@@ -228,6 +241,7 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     trail: trailRef.current,
     positionSource,
     lastLiveAt: lastKnown.current.snap?.at ?? null,
+    posAt,
     lastUpdated: q.dataUpdatedAt || null,
     error: (q.error as Error) ?? null,
   };

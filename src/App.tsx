@@ -272,10 +272,12 @@ export default function App() {
               ac: trackedFlight.ac,
               assignment: trackedFlight.assignment,
               heading: trackedFlight.heading ?? undefined,
+              // Dead-reckon from the flight's own fix time, not the airport feed clock.
+              posAt: tracked.posAt ?? undefined,
             },
           ]
         : traffic.aircraft,
-    [traffic.aircraft, trackedFlight],
+    [traffic.aircraft, trackedFlight, tracked.posAt],
   );
   const mapByHex = useMemo<ReadonlyMap<string, FlightState>>(() => {
     if (!trackedFlight) return traffic.byHex;
@@ -860,6 +862,7 @@ export default function App() {
                   ? traffic.trailFor(selectedHex)
                   : undefined
             }
+            trailBase={selectedHex === trackedHex ? tracked.posAt ?? undefined : undefined}
             userPosition={showLocation || recorder.isRecording ? geo.position : null}
             heading={heading}
             fenceRadiusM={settings.geofenceRadiusM}

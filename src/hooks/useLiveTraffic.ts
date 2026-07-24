@@ -42,6 +42,10 @@ export interface AircraftWithAssignment {
   /** Glyph heading (deg, 0=N): the feed's `track` in the air, else the trail's actual
    *  direction of travel on the ground (where `track` is unreliable), else last-known. */
   heading?: number;
+  /** Dead-reckoning base for this aircraft (epoch ms of its fix), overriding the shared
+   *  feed time — for a tracked flight whose position comes from a different clock (a
+   *  rare AeroAPI fix), so it glides from the fix instead of snapping to the feed poll. */
+  posAt?: number;
 }
 
 // Adaptive polling: burst when a departure/arrival is imminent near a threshold.
