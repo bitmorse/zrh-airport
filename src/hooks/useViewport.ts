@@ -32,6 +32,8 @@ interface Viewport {
   centerOn: (target: Pt, maxZoom?: number) => void;
   /** Is `target` comfortably within the live view right now? */
   isTargetVisible: (target: Pt) => boolean;
+  /** Is `target` near the centre (within the middle ~60%)? For gentle follow. */
+  isCentered: (target: Pt) => boolean;
   isDragging: boolean;
   bind: {
     onPointerDown: (e: React.PointerEvent) => void;
@@ -303,6 +305,9 @@ export function useViewport(
     (target: Pt) => isPointVisible(viewRef.current, target, 0.03),
     [],
   );
+  // Comfortably central: within the middle ~60% of the view. Gentle follow re-centres once
+  // the target drifts into the outer 20% band, so a watched flight stays roughly centred.
+  const isCentered = useCallback((target: Pt) => isPointVisible(viewRef.current, target, 0.2), []);
 
   return {
     viewBox: viewBoxString(view),
@@ -313,6 +318,7 @@ export function useViewport(
     focusOn,
     centerOn,
     isTargetVisible,
+    isCentered,
     isDragging,
     bind: {
       onPointerDown,

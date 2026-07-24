@@ -32,6 +32,20 @@ export function matchGate(
   return null;
 }
 
+export interface Gate {
+  ref: string;
+  lat: number;
+  lon: number;
+}
+
+/** Every known gate/stand at an airport (for plotting), or [] when we have none. */
+export function airportGates(icao: string | null | undefined): Gate[] {
+  if (!icao) return [];
+  const map = GATES[icao.toUpperCase()];
+  if (!map) return [];
+  return Object.entries(map).map(([ref, [lat, lon]]) => ({ ref, lat, lon }));
+}
+
 /** Coordinates of a gate at an airport, or null when we don't have it. */
 export function gatePosition(
   icao: string | null | undefined,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchGate } from "./gates";
+import { airportGates, matchGate } from "./gates";
 
 const gates: Record<string, [number, number]> = {
   A84: [47.46, 8.55],
@@ -25,5 +25,27 @@ describe("matchGate", () => {
   it("returns null for an unknown gate or missing airport", () => {
     expect(matchGate(gates, "Z9")).toBeNull();
     expect(matchGate(undefined, "A84")).toBeNull();
+  });
+});
+
+describe("airportGates", () => {
+  it("lists the baked gates for a known airport with finite coords", () => {
+    const list = airportGates("LSZH");
+    expect(list.length).toBeGreaterThan(0);
+    for (const g of list) {
+      expect(typeof g.ref).toBe("string");
+      expect(Number.isFinite(g.lat)).toBe(true);
+      expect(Number.isFinite(g.lon)).toBe(true);
+    }
+  });
+
+  it("is case-insensitive on the ICAO", () => {
+    expect(airportGates("lszh").length).toBe(airportGates("LSZH").length);
+  });
+
+  it("returns [] for an unknown or missing airport", () => {
+    expect(airportGates("XXXX")).toEqual([]);
+    expect(airportGates(null)).toEqual([]);
+    expect(airportGates(undefined)).toEqual([]);
   });
 });

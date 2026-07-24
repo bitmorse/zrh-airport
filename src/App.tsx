@@ -148,6 +148,9 @@ export default function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const trackedHexRef = useRef<string | null>(null);
+  // The follow session we've already revealed once, so hex/source changes don't re-centre
+  // the map — but a fresh search (even of the same flight) reveals again.
+  const revealedFollowRef = useRef<string | null>(null);
 
   const handleSelect = useCallback((hex: string) => {
     const next = selectedHexRef.current === hex ? null : hex;
@@ -195,6 +198,7 @@ export default function App() {
   const [locateFlightNonce, setLocateFlightNonce] = useState(0);
   const tracked = useTrackedFlight(followQuery);
   const enterFollow = useCallback((q: string) => {
+    revealedFollowRef.current = null; // a fresh search always reveals, even the same flight
     setFollowQuery(q);
     writeFollowLink(q);
   }, []);
@@ -324,7 +328,6 @@ export default function App() {
   // pick so idle auto-select won't steal it. Reveal the map ONCE per follow session (the
   // first resolve) — afterwards the view stays put and only the data updates silently, so
   // watching a flight doesn't make the map jump. Explicit "locate" re-centres on demand.
-  const revealedFollowRef = useRef<string | null>(null);
   useEffect(() => {
     if (!trackedHex) return;
     selSourceRef.current = "user";

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import type { CurrentWind } from "../data/airportWeather";
 import type { FlightState } from "../domain/flightState";
 import { useAirport } from "../hooks/useAirport";
@@ -6,7 +6,9 @@ import type { AircraftWithAssignment } from "../hooks/useLiveTraffic";
 import { useViewport } from "../hooks/useViewport";
 import type { LatLon } from "../lib/geo";
 import { projectToSvg, SVG_W, SVG_H } from "../lib/projection";
+import { reckonPosition } from "../lib/reckon";
 import { MIN_ZOOM, SEARCH_REVEAL_ZOOM } from "../lib/viewport";
+import { GateLayer } from "./GateLayer";
 import { PlaneLayer } from "./PlaneLayer";
 import { WindChip } from "./WindChip";
 import { PoiLayer } from "./PoiLayer";
@@ -15,6 +17,12 @@ import { TrailLayer } from "./TrailLayer";
 import { UserLayer } from "./UserLayer";
 import { WorldBasemap } from "./WorldBasemap";
 import { MyLocationIcon, RefreshIcon, ZoomInIcon, ZoomOutIcon } from "./icons";
+
+// After the viewer pans/zooms, hold off gentle auto-follow this long so they can look
+// around without the map tugging back to the tracked flight.
+const FOLLOW_LOCKOUT_MS = 60_000;
+// How often to check whether the followed flight has drifted out of the central band.
+const FOLLOW_TICK_MS = 2000;
 
 function AirportSvgImpl({
   aircraft,
@@ -66,8 +74,15 @@ function AirportSvgImpl({
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const airport = useAirport();
-  const { viewBox, zoom, zoomIn, zoomOut, reset, focusOn, centerOn, isTargetVisible, isDragging, bind } =
-    useViewport(svgRef, onInteract);
+  // Any direct manipulation (pan/zoom) locks out gentle auto-follow for a spell, so the
+  // map lets the viewer look around instead of yanking back to the plane.
+  const followLockUntil = useRef(0);
+  const handleInteract = useCallback(() => {
+    followLockUntil.current = Date.now() + FOLLOW_LOCKOUT_MS;
+    onInteract?.();
+  }, [onInteract]);
+  const { viewBox, zoom, zoomIn, zoomOut, reset, focusOn, centerOn, isTargetVisible, isCentered, isDragging, bind } =
+    useViewport(svgRef, handleInteract);
 
   // Recenter on the user each time the locate button is tapped — once a fix exists.
   // The nonce (bumped per tap) also handles the case where GPS wasn't ready at tap.
@@ -119,6 +134,29 @@ function AirportSvgImpl({
     if (target) centerOn(target, SEARCH_REVEAL_ZOOM);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [revealNonce, selectedHex, byHex, airport, centerOn]);
+
+  // Gentle auto-follow: while a searched flight is tracked, keep it roughly centred by
+  // easing the view to its (dead-reckoned) position whenever it drifts into the outer
+  // band — at the *current* zoom (never re-zooms), so the viewer's plane doesn't sail off
+  // frame during a long silent watch. Held off for a spell after any manual pan/zoom, and
+  // it only nudges when the plane is genuinely off-centre (no churn while it sits centred).
+  // Live values are read through refs so the interval closure never goes stale.
+  const followData = useRef({ byHex, trailBase, lastUpdated, zoom });
+  followData.current = { byHex, trailBase, lastUpdated, zoom };
+  const isFollowing = !!selectedHex && selectedHex === searchedHex;
+  useEffect(() => {
+    if (!isFollowing || !selectedHex) return;
+    const id = setInterval(() => {
+      if (Date.now() < followLockUntil.current) return;
+      const { byHex: bh, trailBase: tb, lastUpdated: lu, zoom: z } = followData.current;
+      const sel = bh?.get(selectedHex);
+      if (!sel) return;
+      const pos = reckonPosition(sel.ac, tb ?? lu, Date.now());
+      const target = projectToSvg(airport.config.arp, pos);
+      if (!isCentered(target)) centerOn(target, z); // keep zoom, just re-centre
+    }, FOLLOW_TICK_MS);
+    return () => clearInterval(id);
+  }, [isFollowing, selectedHex, airport, centerOn, isCentered]);
 
   return (
     <div className="relative h-full w-full">
@@ -186,6 +224,8 @@ function AirportSvgImpl({
       ))}
 
       <PoiLayer />
+
+      <GateLayer zoom={zoom} />
 
       {trail && (
         <TrailLayer
