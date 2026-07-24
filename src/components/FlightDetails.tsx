@@ -157,6 +157,13 @@ export function FlightDetails({
 
   const conflict = routeConflict(r, iata, icao, fieldRelation(ac, assignment));
 
+  // The distinct identifiers for the collapsible "Details" list. Mode-S only when it's a
+  // real 24-bit hex (a searched-but-not-broadcasting flight uses a synthetic "est-" id).
+  const idFlightNo = r?.flightIata ?? lookup?.identIata ?? null;
+  const idCallsign = ac.flight?.trim() ?? lookup?.identIcao ?? r?.callsign ?? null;
+  const idHex = /^[0-9a-f]{6}$/i.test(ac.hex) ? ac.hex.toUpperCase() : null;
+  const hasIds = !!(idFlightNo || idCallsign || registration || idHex);
+
   return (
     <div className="text-sm">
       {/* Header: phase pill · flight number + type · close. */}
@@ -249,6 +256,55 @@ export function FlightDetails({
           <p className="mt-2 text-[10px] text-muted">route + ETA are live estimates · adsbdb.com</p>
         </div>
       )}
+
+      {/* Collapsible identifier breakdown — the different "names" for this flight/aircraft. */}
+      {hasIds && (
+        <details className="mt-3 border-t border-border pt-2">
+          <summary className="cursor-pointer list-none text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant hover:text-on-surface">
+            Details
+          </summary>
+          <div className="mt-2 space-y-1">
+            <IdRow label="Flight no." sub="IATA · this journey" value={idFlightNo} />
+            <IdRow label="Callsign" sub="ICAO · ATC & ADS-B" value={idCallsign} />
+            <IdRow label="Registration" sub="tail · this airframe" value={registration} highlight />
+            <IdRow label="Mode-S" sub="ICAO hex · this airframe" value={idHex} />
+          </div>
+          <p className="mt-2 text-[10px] text-muted">
+            Flight no. &amp; callsign change each journey; registration &amp; Mode-S stay with the
+            aircraft — search either to follow it across flights.
+          </p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** One row of the identifier list: a labelled id with its value (registration highlighted,
+ *  since it's the stable per-airframe key). Hidden when the value is unknown. */
+function IdRow({
+  label,
+  sub,
+  value,
+  highlight,
+}: {
+  label: string;
+  sub: string;
+  value: string | null;
+  highlight?: boolean;
+}) {
+  if (!value) return null;
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="shrink-0 text-[11px] text-on-surface-variant">
+        {label} <span className="text-[10px] text-muted">· {sub}</span>
+      </span>
+      <span
+        className={`min-w-0 truncate font-mono text-xs ${
+          highlight ? "font-semibold text-status-arrival" : "text-on-surface"
+        }`}
+      >
+        {value}
+      </span>
     </div>
   );
 }

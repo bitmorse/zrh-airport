@@ -126,10 +126,18 @@ describe("FlightDetails route sanity-check", () => {
 
   it("shows the flight number, aircraft type and airline as a status card", () => {
     renderCard(item(-800));
-    expect(screen.getByText("UX81TY")).toBeInTheDocument(); // IATA flight number
+    expect(screen.getAllByText("UX81TY").length).toBeGreaterThan(0); // IATA flight number
     expect(screen.getByText("B738")).toBeInTheDocument(); // aircraft type (header)
     expect(screen.getByText(/Air Europa/)).toBeInTheDocument(); // airline
     expect(screen.getByText(/Boeing 737-800/)).toBeInTheDocument(); // type description
-    expect(screen.getByText(/EC-LXV/)).toBeInTheDocument(); // registration
+    expect(screen.getAllByText(/EC-LXV/).length).toBeGreaterThan(0); // registration
+  });
+
+  it("lists the labelled identifiers in the Details section", () => {
+    renderCard(item(-800));
+    expect(screen.getByText("Details")).toBeInTheDocument();
+    expect(screen.getByText("AEA81TY")).toBeInTheDocument(); // broadcast callsign value
+    expect(screen.getByText("ABC123")).toBeInTheDocument(); // Mode-S hex (uppercased)
+    expect(screen.getByText(/registration & Mode-S stay with the aircraft/i)).toBeInTheDocument();
   });
 });
