@@ -269,13 +269,18 @@ export default function App() {
     );
     return byHex.get(trackedAc.hex) ?? null;
   }, [trackedAc, localHex, traffic.byHex, airport]);
-  // On local radar the tracked flight IS the live record — a real fix, not a guess. Only an
-  // off-radar guess (last-seen / gate / origin) dashes the marker.
+  // On local radar the tracked flight IS the live record — a real fix, not a guess. Dash the
+  // marker for an off-radar guess (last-seen / gate / origin), for an arrived flight (any
+  // "live" position is a stale ghost — it's parked now), or when the fix has simply gone
+  // stale (older than the dead-reckoning window), so a 34-min-old point isn't shown as live.
+  const posAgeMs = tracked.posAt != null ? now - tracked.posAt : null;
   const searchEstimated =
     !localHex &&
     (tracked.positionSource === "last-seen" ||
       tracked.positionSource === "gate" ||
-      tracked.positionSource === "origin");
+      tracked.positionSource === "origin" ||
+      !!tracked.lookup?.actualIn ||
+      (posAgeMs != null && posAgeMs > 120_000));
 
   // The tracked flight, pinned to the board so it's always reachable, rendered with the
   // same board-row info as any other flight (runway · type · route · countdown). When it's
@@ -389,7 +394,9 @@ export default function App() {
       return mins && mins > 0 ? `Est. · last seen ${mins} min ago` : "Est. · last known position";
     }
     if (src === "gate") {
-      const gate = tracked.lookup?.gateOrigin;
+      // Arrived → destination stand; otherwise the pre-pushback departure stand.
+      const arrived = tracked.lookup?.actualIn;
+      const gate = arrived ? tracked.lookup?.gateDestination : tracked.lookup?.gateOrigin;
       return gate ? `Est. · at gate ${gate}` : "Est. · at the gate";
     }
     if (src === "origin") return "Est. · not departed";

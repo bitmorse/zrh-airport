@@ -157,7 +157,11 @@ export function FlightDetails({
   const callsignIcao =
     (!isSynthetic && ac.flight?.trim()) || lookup?.identIcao || r?.callsign || null;
 
-  const pillLabel = lookup?.status ?? status?.label ?? (ac.onGround ? "On ground" : "Airborne");
+  // A stale or estimated fix can carry a misleading "airborne" flag (a jet parked at 0 kt
+  // still tagged not-on-ground), which is how a landed flight reads "Airborne". Trust the
+  // motion instead — nothing airborne moves below ~30 kt — so the phase stays honest.
+  const grounded = ac.onGround || (ac.gs != null && ac.gs < 30);
+  const pillLabel = lookup?.status ?? status?.label ?? (grounded ? "On ground" : "Airborne");
 
   // Route endpoints + times. Prefer the adsbdb route (nice codes) and the AeroAPI schedule.
   const oCode = r?.origin?.iata ?? r?.origin?.icao ?? lookup?.origin?.iata ?? lookup?.origin?.icao ?? null;
@@ -202,7 +206,7 @@ export function FlightDetails({
     const remS = (inMs - now) / 1000;
     headline = remS <= 60 ? `Arriving ${dCode}` : `Arrives ${dCode} in ${humanDuration(remS)}`;
   } else {
-    const phase = status?.label ?? (ac.onGround ? "on the ground" : "airborne");
+    const phase = status?.label ?? (grounded ? "on the ground" : "airborne");
     headline = phase.charAt(0).toUpperCase() + phase.slice(1);
   }
 

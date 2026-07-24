@@ -201,6 +201,17 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, q.dataUpdatedAt, posQ.dataUpdatedAt]);
 
+  // Arrived at the gate: a live/AeroAPI position is now a stale ghost (it landed minutes
+  // ago and taxied in), so once FlightAware reports block-in, park the marker at the actual
+  // destination stand when we can place it. Freshest truth beats a stale fix — the data
+  // priority. Memoised for a stable identity through the watch.
+  const destIcao = lookup?.destination?.icao ?? route?.destination?.icao;
+  const arrivedGuess = useMemo<Aircraft | null>(() => {
+    if (!lookup?.actualIn) return null;
+    const g = gatePosition(destIcao, lookup?.gateDestination);
+    return g ? synthetic(id, g.lat, g.lon, { onGround: true }) : null;
+  }, [lookup?.actualIn, destIcao, lookup?.gateDestination, id]);
+
   // Parked-before-pushback guess (departure gate from OSM, else the airport reference
   // point) — memoised for a stable identity so an idle "not departed yet" flight doesn't
   // re-render downstream on the 1 Hz clock.
@@ -225,6 +236,10 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     aircraft = live;
     positionSource = "live";
     posAt = q.dataUpdatedAt || null;
+  } else if (arrivedGuess) {
+    // Arrived — parked at the destination stand, overriding any stale live/AeroAPI fix.
+    aircraft = arrivedGuess;
+    positionSource = "gate";
   } else if (lookupAc) {
     aircraft = lookupAc;
     positionSource = "lookup";

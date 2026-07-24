@@ -155,6 +155,27 @@ describe("FlightDetails route sanity-check", () => {
     expect(screen.getByText(/gate A34/i)).toBeInTheDocument();
   });
 
+  it("reads a stopped fix as on the ground, not 'Airborne', despite a stale on-ground flag", () => {
+    h.route = null; // bare reg search: no route, no FlightAware — just the airframe
+    const base = item(0).ac;
+    const ac: Aircraft = { ...base, onGround: false, gs: 0, altFt: 0, altGeomFt: 0 };
+    render(
+      <AirportContext.Provider value={AP}>
+        <FlightDetails
+          item={{ ac, assignment: null }}
+          status={{ label: null }}
+          lastUpdated={Date.now()}
+          estimatedNote="Est. · last seen 3 min ago"
+          cockpitActive={false}
+          cockpitAudio={false}
+          onClear={() => {}}
+        />
+      </AirportContext.Provider>,
+    );
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/on the ground/i);
+    expect(screen.queryByText(/airborne/i)).toBeNull();
+  });
+
   it("shows the flight number + type in the header and airline · callsign · reg once each", () => {
     renderCard(item(-800));
     expect(screen.getByText("UX81TY")).toBeInTheDocument(); // IATA flight number (header, once)
