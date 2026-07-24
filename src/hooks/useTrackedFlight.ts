@@ -9,11 +9,13 @@ import {
   type FlightLookup,
   type FlightPosition,
 } from "../data/flightLookup";
+import { gatePosition } from "../data/gates";
 import { useFlightRoute } from "./useFlightRoute";
 
 /** Where the shown position comes from: our live ADS-B, the paid AeroAPI lookup (an
- *  off-radar fix), this session's last ADS-B fix, or a guess at the route origin. */
-export type PositionSource = "live" | "lookup" | "last-seen" | "origin";
+ *  off-radar fix), this session's last ADS-B fix, the departure gate, or a guess at the
+ *  route origin. */
+export type PositionSource = "live" | "lookup" | "last-seen" | "gate" | "origin";
 
 export interface TrackedFlight {
   /** The aircraft to show — a live fix, an AeroAPI fix, the last one we saw, or a guess.
@@ -156,9 +158,17 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     positionSource = "last-seen";
   } else {
     const fromLookup = aircraftFromPosition(posQ.data ?? null, ident ?? query ?? "");
+    // Parked before pushback: place it at the departure gate if the lookup gave one and we
+    // have its coordinates (OSM), else fall back to the airport reference point.
+    const gate = gatePosition(lookup?.origin?.icao ?? route?.origin?.icao, lookup?.gateOrigin);
     if (fromLookup) {
       aircraft = fromLookup;
       positionSource = "lookup";
+    } else if (gate) {
+      aircraft = synthetic(callsign ?? ident ?? normalizeQuery(query ?? ""), gate.lat, gate.lon, {
+        onGround: true,
+      });
+      positionSource = "gate";
     } else if (route) {
       const guess = originAircraft(query ?? "", callsign, route);
       if (guess) {

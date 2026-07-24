@@ -177,10 +177,12 @@ export default function App() {
   }, [trackedAc, traffic.byHex, airport]);
 
   const trackedHex = trackedAc?.hex ?? null;
-  // Dash the marker only for genuine guesses (last-seen / origin); an AeroAPI "lookup"
+  // Dash the marker for guessed positions (last-seen / gate / origin); an AeroAPI "lookup"
   // fix is a real position, so it draws solid.
   const searchEstimated =
-    tracked.positionSource === "last-seen" || tracked.positionSource === "origin";
+    tracked.positionSource === "last-seen" ||
+    tracked.positionSource === "gate" ||
+    tracked.positionSource === "origin";
   const mapAircraft = useMemo<AircraftWithAssignment[]>(
     () =>
       trackedFlight
@@ -251,6 +253,10 @@ export default function App() {
       return mins == null || mins <= 0
         ? "Estimated — last known position"
         : `Estimated — last seen ${mins} min ago`;
+    }
+    if (src === "gate") {
+      const gate = tracked.lookup?.gateOrigin;
+      return gate ? `Estimated — parked at gate ${gate}` : "Estimated — parked at the gate";
     }
     if (src === "origin") return "Estimated — not broadcasting yet, shown at its origin";
     return null; // live ADS-B — no note
@@ -850,8 +856,9 @@ export default function App() {
             Runway use, arrivals and departures are inferred from each aircraft’s
             position, track and altitude — not an official airport feed. Traffic from{" "}
             <span className="text-on-surface-variant">adsb.lol / adsb.fi / airplanes.live</span>,
-            routes from adsbdb. Everything runs in your browser and your settings, pins
-            and recordings stay on your device.
+            routes from adsbdb, flight schedules from FlightAware, gate positions ©
+            OpenStreetMap contributors. Everything runs in your browser and your settings,
+            pins and recordings stay on your device.
           </p>
         </aside>
       </main>
