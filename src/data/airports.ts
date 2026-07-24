@@ -266,6 +266,39 @@ export const VIE: AirportConfig = {
   ],
 };
 
+export const ATH: AirportConfig = {
+  icao: "LGAV",
+  iata: "ATH",
+  name: "Athens",
+  timeZone: "Europe/Athens",
+  arp: { lat: 37.936401, lon: 23.9445 },
+  fieldElevationFt: 308,
+  geoidFt: 131, // EGM96 undulation ≈ +40 m
+
+  runways: [
+    {
+      ends: [
+        { id: "03L", threshold: { lat: 37.921001, lon: 23.919201 } },
+        { id: "21R", threshold: { lat: 37.948502, lon: 23.945000 } },
+      ],
+    },
+    {
+      ends: [
+        { id: "03R", threshold: { lat: 37.923500, lon: 23.943300 } },
+        { id: "21L", threshold: { lat: 37.952400, lon: 23.970400 } },
+      ],
+    },
+  ],
+
+  frequencies: [
+    { label: "Tower", mhz: "123.000" },
+    { label: "Ground", mhz: "121.900" },
+    { label: "Delivery", mhz: "121.600" },
+    { label: "Approach", mhz: "130.500" },
+    { label: "ATIS", mhz: "136.375" },
+  ],
+};
+
 export const HKG: AirportConfig = {
   icao: "VHHH",
   iata: "HKG",
@@ -309,7 +342,7 @@ export const HKG: AirportConfig = {
   ],
 };
 
-export const AIRPORTS: AirportConfig[] = [ZRH, GVA, BSL, MXP, FRA, VIE, HKG, BKK];
+export const AIRPORTS: AirportConfig[] = [ZRH, GVA, BSL, MXP, FRA, VIE, ATH, HKG, BKK];
 
 export const DEFAULT_AIRPORT_ICAO = ZRH.icao;
 
