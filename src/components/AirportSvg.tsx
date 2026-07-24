@@ -181,6 +181,7 @@ function AirportSvgImpl({
       <PlaneLayer
         aircraft={aircraft}
         lastUpdated={lastUpdated}
+        zoom={zoom}
         selectedHex={selectedHex}
         searchedHex={searchedHex}
         searchEstimated={searchEstimated}

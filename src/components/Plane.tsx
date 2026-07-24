@@ -3,8 +3,18 @@ import type { CurrentWind } from "../data/airportWeather";
 import { useAirport } from "../hooks/useAirport";
 import type { AircraftWithAssignment } from "../hooks/useLiveTraffic";
 import { projectToSvg, inViewport } from "../lib/projection";
+import { DEFAULT_ZOOM } from "../lib/viewport";
 import { isGusty, windComponents } from "../lib/wind";
 import { AIRPLANE_PATH } from "./icons";
+
+// Below the default zoom the glyph would shrink to a dot (its size is in world units).
+// Counter-scale so a marker never gets smaller on screen than at the default zoom — this
+// keeps a searched flight (revealed at a wide, regional zoom) legible. At/above the
+// default zoom it's a no-op, so the normal airport view is unchanged. Capped for safety.
+const MARKER_MAX_SCALE = 12;
+function markerScale(zoom: number): number {
+  return Math.min(MARKER_MAX_SCALE, Math.max(1, DEFAULT_ZOOM / zoom));
+}
 
 // Phase colours reference the shared design tokens (no inline hex). On the runway the
 // glyph is painted white — like the runway numbers, which stay legible in direct
@@ -34,6 +44,7 @@ const WIND_COLOR = "var(--color-on-surface-variant)";
 export function Plane({
   item,
   pos,
+  zoom = DEFAULT_ZOOM,
   selected,
   searched,
   estimated,
@@ -43,6 +54,8 @@ export function Plane({
   item: AircraftWithAssignment;
   /** Optional dead-reckoned position; falls back to the aircraft's last fix. */
   pos?: LatLon;
+  /** Current map zoom — the glyph counter-scales below the default so it stays legible. */
+  zoom?: number;
   selected?: boolean;
   /** This is the flight the user searched for — gets a little extra attention. */
   searched?: boolean;
@@ -92,7 +105,7 @@ export function Plane({
 
   return (
     <g
-      transform={`translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`}
+      transform={`translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)}) scale(${markerScale(zoom).toFixed(2)})`}
       opacity={estimated ? 0.55 : show ? 1 : 0.5}
       style={{ cursor: onSelect ? "pointer" : undefined }}
       onPointerDown={

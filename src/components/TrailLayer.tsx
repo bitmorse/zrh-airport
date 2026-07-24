@@ -47,6 +47,9 @@ function TrailLayerImpl({
         strokeOpacity={0.5}
         strokeLinejoin="round"
         strokeLinecap="round"
+        // Constant screen width, so the trail stays visible when the map is zoomed out
+        // to frame a distant (searched) flight instead of shrinking to a hairline.
+        vectorEffect="non-scaling-stroke"
       />
     </g>
   );

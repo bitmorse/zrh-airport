@@ -48,4 +48,22 @@ describe("Plane", () => {
     const rect = container.querySelector("rect");
     expect(rect?.getAttribute("stroke-dasharray")).toBe("3 3");
   });
+
+  it("counter-scales the glyph when zoomed out so it stays legible", () => {
+    // Zoomed out (below the default), the marker grows to hold a constant screen size.
+    const { container } = renderPlane({ item: far, selected: true, zoom: 0.95 });
+    const t = container.querySelector("g[transform]")?.getAttribute("transform") ?? "";
+    const scale = Number(t.match(/scale\(([\d.]+)\)/)?.[1]);
+    expect(scale).toBeGreaterThan(3);
+  });
+
+  it("does not scale the glyph at the default zoom (normal airport view unchanged)", () => {
+    const near: AircraftWithAssignment = {
+      ac: { hex: "d1", flight: "X", lat: 47.4647, lon: 8.5492, onGround: false, track: 0 } as Aircraft,
+      assignment: null,
+    };
+    const { container } = renderPlane({ item: near, selected: true, zoom: 4 });
+    const t = container.querySelector("g[transform]")?.getAttribute("transform") ?? "";
+    expect(t).toContain("scale(1.00)");
+  });
 });

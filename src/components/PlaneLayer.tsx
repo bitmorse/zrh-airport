@@ -13,6 +13,7 @@ import { Plane } from "./Plane";
 function PlaneLayerImpl({
   aircraft,
   lastUpdated,
+  zoom,
   selectedHex,
   searchedHex,
   searchEstimated,
@@ -21,6 +22,8 @@ function PlaneLayerImpl({
 }: {
   aircraft: AircraftWithAssignment[];
   lastUpdated: number | null;
+  /** Current map zoom — passed to each glyph so it stays legible when zoomed out. */
+  zoom?: number;
   selectedHex?: string | null;
   /** The flight the user searched for (gets the accent ring). */
   searchedHex?: string | null;
@@ -40,6 +43,7 @@ function PlaneLayerImpl({
             key={item.ac.hex}
             item={item}
             pos={reckonPosition(item.ac, lastUpdated, now)}
+            zoom={zoom}
             selected={item.ac.hex === selectedHex}
             searched={isSearched}
             estimated={isSearched && searchEstimated}
