@@ -252,4 +252,27 @@ describe("TrafficBar", () => {
     fireEvent.click(screen.getByRole("button", { name: /Stop tracking/i }));
     expect(onStop).toHaveBeenCalled();
   });
+
+  it("merges a matching feed row into the pinned flight (shown once, not twice)", () => {
+    render(
+      <TrafficBar
+        arrivals={[arrival]} // hex "arr1", callsign SWR40L
+        departures={[]}
+        now={NOW}
+        lastUpdated={NOW}
+        selectedHex="arr1"
+        tracked={{
+          hex: "arr1",
+          end: "34",
+          label: "OS801",
+          secondary: "A320 · VIE→ATH",
+          selected: true,
+          onLocate: () => {},
+          onStop: () => {},
+        }}
+      />,
+    );
+    expect(screen.getByText("OS801")).toBeInTheDocument(); // the pinned flight
+    expect(screen.queryByText("SWR40L")).toBeNull(); // its feed arrival row is merged out
+  });
 });

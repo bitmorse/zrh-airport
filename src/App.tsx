@@ -63,6 +63,7 @@ import { useTrackedFlight, type TrackedFlight } from "./hooks/useTrackedFlight";
 import { FlightSearch } from "./components/FlightSearch";
 import { assignRunway } from "./domain/assignRunway";
 import { buildFlightStates, type FlightState } from "./domain/flightState";
+import { matchLocalHex } from "./domain/trackedMatch";
 import { readInitialLink, writeAirportLink, writeFollowLink } from "./lib/permalink";
 import { useSettings } from "./hooks/useSettings";
 import { DEFAULT_ZOOM } from "./lib/viewport";
@@ -88,6 +89,17 @@ function trackedCountdown(t: TrackedFlight, nowMs: number): { time: string; time
   if (!Number.isFinite(arriveMs)) return null;
   const remS = (arriveMs - nowMs) / 1000;
   return { time: formatEta(remS), timeClass: remS <= 90 ? "text-status-cleared" : "text-on-surface" };
+}
+
+/** "VIE→ATH" from the tracked flight's route (adsbdb, else the AeroAPI lookup). */
+function trackedRouteText(t: TrackedFlight): string | null {
+  const o = t.route?.origin?.iata ?? t.route?.origin?.icao ?? t.lookup?.origin?.iata ?? t.lookup?.origin?.icao;
+  const d =
+    t.route?.destination?.iata ??
+    t.route?.destination?.icao ??
+    t.lookup?.destination?.iata ??
+    t.lookup?.destination?.icao;
+  return o && d ? `${o}→${d}` : null;
 }
 
 /** A short status word for the tracked flight's pinned board row. */
@@ -220,12 +232,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Join the searched flight into the map's canonical state as one more aircraft — unless
-  // it's already in the airport feed (near the field), where the live local record wins.
-  // Then it selects, reveals, and draws exactly like any tapped plane.
+  // Identify the searched flight within the local radar feed (by registration / ICAO
+  // callsign) so the same aircraft resolved two ways is ONE flight: everything merges into
+  // the pinned flight. When it's on local radar we adopt that canonical live record (real
+  // hex, fresh ADS-B); only when it's off our radar do we add a synthetic marker.
   const trackedAc = tracked.aircraft;
+  const localHex = useMemo(() => {
+    if (!followQuery || !trackedAc) return null;
+    return matchLocalHex(
+      {
+        callsign: tracked.route?.callsign ?? tracked.lookup?.identIcao ?? tracked.callsign,
+        registration: tracked.lookup?.registration ?? trackedAc.registration,
+      },
+      traffic.flights,
+    );
+  }, [followQuery, trackedAc, tracked.route, tracked.lookup, tracked.callsign, traffic.flights]);
+
+  const trackedHex = localHex ?? trackedAc?.hex ?? null;
+  trackedHexRef.current = trackedHex;
   const trackedFlight = useMemo<FlightState | null>(() => {
-    if (!trackedAc || traffic.byHex.has(trackedAc.hex)) return null;
+    // Already the canonical local record (merged) or a duplicate hex → no synthetic copy.
+    if (!trackedAc || localHex || traffic.byHex.has(trackedAc.hex)) return null;
     const { byHex } = buildFlightStates(
       [{ ac: trackedAc, assignment: assignRunway(airport, trackedAc) }],
       [],
@@ -234,29 +261,36 @@ export default function App() {
       airport.config.geoidFt ?? 0,
     );
     return byHex.get(trackedAc.hex) ?? null;
-  }, [trackedAc, traffic.byHex, airport]);
-
-  const trackedHex = trackedAc?.hex ?? null;
-  trackedHexRef.current = trackedHex;
-  // Dash the marker for guessed positions (last-seen / gate / origin); an AeroAPI "lookup"
-  // fix is a real position, so it draws solid.
+  }, [trackedAc, localHex, traffic.byHex, airport]);
+  // On local radar the tracked flight IS the live record — a real fix, not a guess. Only an
+  // off-radar guess (last-seen / gate / origin) dashes the marker.
   const searchEstimated =
-    tracked.positionSource === "last-seen" ||
-    tracked.positionSource === "gate" ||
-    tracked.positionSource === "origin";
+    !localHex &&
+    (tracked.positionSource === "last-seen" ||
+      tracked.positionSource === "gate" ||
+      tracked.positionSource === "origin");
 
-  // The tracked flight, pinned to the board so it's always reachable (click to locate,
-  // ✕ to stop). Null when not tracking.
+  // The tracked flight, pinned to the board so it's always reachable, rendered with the
+  // same board-row info as any other flight (runway · type · route · countdown). When it's
+  // on local radar we read the runway/type from the canonical record it merged into.
+  const trackedLocal = localHex ? traffic.byHex.get(localHex) : null;
   const trackedBar =
     followQuery && trackedHex
       ? {
           hex: trackedHex,
+          end: trackedLocal?.assignment?.end,
           label:
             tracked.route?.flightIata ??
             tracked.lookup?.identIata ??
             tracked.callsign ??
             followQuery,
-          secondary: trackedBarSecondary(tracked),
+          secondary:
+            [
+              trackedLocal?.ac.type ?? tracked.aircraft?.type ?? tracked.lookup?.aircraftType,
+              trackedRouteText(tracked),
+            ]
+              .filter(Boolean)
+              .join(" · ") || trackedBarSecondary(tracked),
           ...(trackedCountdown(tracked, now) ?? {}),
           selected: selectedHex === trackedHex,
           onLocate: locateTracked,
@@ -311,6 +345,15 @@ export default function App() {
   // board, detail panel and map all read the same values.
   const selectedFlight = selectedHex ? mapByHex.get(selectedHex) ?? null : null;
   const selectedStatus = selectedFlight?.status ?? null;
+  // One "data age" clock for the card: when this position fix was taken, whatever source
+  // backed it — the tracked flight's own fix time (off radar), else the feed poll time
+  // minus the aircraft's own seen-age. The card shows `now − this` as a single number.
+  const selectedFixAt =
+    selectedHex && selectedHex === trackedHex && !localHex && tracked.posAt != null
+      ? tracked.posAt
+      : selectedFlight
+        ? (traffic.lastUpdated ?? Date.now()) - (selectedFlight.ac.seenPos ?? 0) * 1000
+        : null;
   const selectedAircraft = useMemo<AircraftWithAssignment | null>(
     () =>
       selectedFlight
@@ -856,13 +899,15 @@ export default function App() {
             searchedHex={trackedHex}
             searchEstimated={searchEstimated}
             trail={
-              selectedHex === trackedHex && trackedHex
+              selectedHex === trackedHex && trackedHex && !localHex
                 ? tracked.trail
                 : selectedHex
                   ? traffic.trailFor(selectedHex)
                   : undefined
             }
-            trailBase={selectedHex === trackedHex ? tracked.posAt ?? undefined : undefined}
+            trailBase={
+              selectedHex === trackedHex && !localHex ? tracked.posAt ?? undefined : undefined
+            }
             userPosition={showLocation || recorder.isRecording ? geo.position : null}
             heading={heading}
             fenceRadiusM={settings.geofenceRadiusM}
@@ -899,6 +944,7 @@ export default function App() {
               item={selectedAircraft}
               status={selectedStatus}
               lastUpdated={traffic.lastUpdated}
+              fixAt={selectedFixAt}
               estimatedNote={estimatedNote}
               lookup={selectedHex === trackedHex ? tracked.lookup : null}
               cockpitActive={cockpitActive}

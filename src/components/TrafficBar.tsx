@@ -8,9 +8,12 @@ import { formatDuration, formatEta, routePairText } from "../lib/format";
 import { elapsedSec } from "../lib/reckon";
 import { CloseIcon, LandingIcon, PlaneIcon, SearchIcon, SquareIcon, TakeoffIcon } from "./icons";
 
-/** The searched/tracked flight, pinned to the board so it's always reachable. */
+/** The searched/tracked flight, pinned to the board so it's always reachable. Everything
+ *  redundant merges into it — the same aircraft never also appears as a queue row. */
 export interface TrackedBar {
   hex: string;
+  /** Runway end, when it's on local radar and assigned one. */
+  end?: string;
   label: string;
   secondary?: string;
   /** Countdown to landing (mm:ss / "landing"), matching the arrival rows. */
@@ -24,10 +27,10 @@ export interface TrackedBar {
 }
 
 /**
- * Pinned row for the tracked flight — same row design as the arrivals/departures (a search
- * icon marks it as the followed flight), with a live countdown to landing on the right. A
- * fixed anchor to re-find it after panning away or watching other traffic: tap to
- * locate/re-centre, ✕ to stop tracking.
+ * Pinned row for the tracked flight — rendered with the *same* row layout as any
+ * arrival/departure (runway · flight · type · route · countdown), a search icon marking it
+ * as the followed flight and a ✕ to stop. It's the single home for that aircraft: the
+ * matching feed row is merged out, so the flight shows once. Tap to locate/re-centre.
  */
 function TrackedRow({ tracked }: { tracked: TrackedBar }) {
   return (
@@ -48,6 +51,12 @@ function TrackedRow({ tracked }: { tracked: TrackedBar }) {
           <SearchIcon size={16} />
         </span>
         <span className="min-w-0 flex-1 truncate text-xs">
+          {tracked.end && (
+            <span className="font-semibold text-status-arrival">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-muted">RWY</span>{" "}
+              {tracked.end}{" "}
+            </span>
+          )}
           <span className="font-semibold text-on-surface">{tracked.label}</span>
           {tracked.secondary && <span className="text-muted"> · {tracked.secondary}</span>}
         </span>
@@ -245,7 +254,14 @@ export function TrafficBar({
   onSelect?: (hex: string) => void;
 }) {
   const typeOf = (hex: string) => byHex?.get(hex)?.ac.type ?? null;
-  const queues = buildQueues({ arrivals, departures, selectedHex });
+  // Merge everything into the pinned flight: drop its matching queue/orphan row so the
+  // aircraft appears exactly once (in the pin), never twice.
+  const pinnedHex = tracked?.hex ?? null;
+  const queues = buildQueues({
+    arrivals: pinnedHex ? arrivals.filter((a) => a.hex !== pinnedHex) : arrivals,
+    departures: pinnedHex ? departures.filter((d) => d.hex !== pinnedHex) : departures,
+    selectedHex: selectedHex === pinnedHex ? null : selectedHex,
+  });
   const orphan = queues.orphanHex ? byHex?.get(queues.orphanHex) : undefined;
 
   return (

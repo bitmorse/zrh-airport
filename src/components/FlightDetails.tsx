@@ -15,22 +15,34 @@ import { formatAltitude, formatSpeed } from "../lib/format";
 import { elapsedSec, reckonAltFt } from "../lib/reckon";
 import { CloseIcon } from "./icons";
 
-/** Live altitude + speed, dead-reckoned at ~10 Hz. */
+/** Compact relative age of a data point, e.g. "4s" / "3m" / "1h". */
+function formatAge(sec: number): string {
+  if (sec < 1) return "now";
+  if (sec < 60) return `${Math.round(sec)}s`;
+  if (sec < 3600) return `${Math.round(sec / 60)}m`;
+  return `${Math.round(sec / 3600)}h`;
+}
+
+/** Live altitude + speed, dead-reckoned at ~10 Hz, plus the single "data age" number
+ *  (how old the shown position fix is, whatever source it came from). */
 function MotionReadout({
   ac,
   lastUpdated,
+  fixAt,
   fieldElevationFt,
   geoidFt,
   units,
 }: {
   ac: Aircraft;
   lastUpdated: number | null;
+  fixAt: number | null;
   fieldElevationFt: number;
   geoidFt: number;
   units: Units;
 }) {
   const now = useSmoothClock();
   const elapsed = elapsedSec(lastUpdated, now);
+  const ageSec = fixAt != null ? Math.max(0, (now - fixAt) / 1000) : null;
   const reckon = (base: number | null, extra = 0) =>
     base == null ? null : Math.max(0, reckonAltFt(base, ac.verticalRateFpm, elapsed) - extra);
 
@@ -49,6 +61,7 @@ function MotionReadout({
       {altText}
       {" · "}
       {ac.gs != null ? formatSpeed(ac.gs, units) : "—"}
+      {ageSec != null && <span className="text-muted"> · {formatAge(ageSec)} old</span>}
     </p>
   );
 }
@@ -85,6 +98,7 @@ export function FlightDetails({
   item,
   status,
   lastUpdated,
+  fixAt,
   estimatedNote,
   lookup,
   cockpitActive,
@@ -95,6 +109,8 @@ export function FlightDetails({
   /** Meaningful phase phrase for the selected aircraft (e.g. "just landed"). */
   status: FlightStatus | null;
   lastUpdated: number | null;
+  /** When the shown position fix was taken (any source) — for the single data-age number. */
+  fixAt?: number | null;
   /** Short note when the shown position is a guess (searched flight, not a live fix). */
   estimatedNote?: string | null;
   /** On-request AeroAPI enrichment (gate / status / scheduled times) for a searched flight. */
@@ -202,6 +218,7 @@ export function FlightDetails({
       <MotionReadout
         ac={ac}
         lastUpdated={lastUpdated}
+        fixAt={fixAt ?? null}
         fieldElevationFt={fieldElevationFt}
         geoidFt={geoidFt ?? 0}
         units={units}
