@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { Aircraft } from "../data/adsb";
 import type { FlightRoute } from "../data/flightInfo";
+import type { LatLon } from "../lib/geo";
 import { classifyQuery, fetchTrackedAircraft, normalizeQuery } from "../data/flightQuery";
 import {
   fetchFlightLookup,
@@ -31,6 +32,9 @@ export interface TrackedFlight {
   route: FlightRoute | null;
   /** Rich on-request enrichment (gate / status / scheduled times), when available. */
   lookup: FlightLookup | null;
+  /** The tracked flight's accumulated track (oldest → newest) — a global feed doesn't
+   *  land in the airport trail store, so we build it here from the poll positions. */
+  trail: LatLon[];
   /** How `aircraft`'s position was obtained (null while searching with nothing to show). */
   positionSource: PositionSource | null;
   /** When we last had a *live* ADS-B fix (for a "last seen 3 min ago" note); null if never. */
@@ -41,6 +45,8 @@ export interface TrackedFlight {
 
 // One aircraft is cheap to poll a little faster than the whole airport feed.
 const FOLLOW_POLL_MS = 6000;
+// Cap the accumulated track (oldest points drop off).
+const TRAIL_MAX = 250;
 
 /** An aircraft built from an AeroAPI position fix (off our ADS-B radar). `id` is the
  *  stable synthetic identity (shared across every fallback source) so the marker doesn't
@@ -118,8 +124,11 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     q: undefined,
     snap: null,
   });
+  const trailRef = useRef<LatLon[]>([]);
   if (lastKnown.current.q !== query) {
-    lastKnown.current = { q: query, snap: query ? loadTrackedSnapshot(query) : null };
+    const snap = query ? loadTrackedSnapshot(query) : null;
+    lastKnown.current = { q: query, snap };
+    trailRef.current = snap?.trail ? [...snap.trail] : []; // seed the track from storage
   }
 
   // Paid AeroAPI enrichment — one-shot, no poll. Enabled only once the ADS-B lookup has
@@ -164,12 +173,22 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
       ac: freshFix,
       at: (live ? q.dataUpdatedAt : posQ.dataUpdatedAt) || Date.now(),
       source: live ? "live" : "lookup",
+      trail: trailRef.current,
     };
   }
   useEffect(() => {
     if (!query) return;
-    if (live) saveTrackedSnapshot(query, live, "live", q.dataUpdatedAt || Date.now());
-    else if (lookupAc) saveTrackedSnapshot(query, lookupAc, "lookup", posQ.dataUpdatedAt || Date.now());
+    const fix = live ?? lookupAc;
+    if (!fix) return;
+    const at = (live ? q.dataUpdatedAt : posQ.dataUpdatedAt) || Date.now();
+    // Append this fix to the track (skip an unchanged position), then persist both.
+    const t = trailRef.current;
+    const last = t[t.length - 1];
+    if (!last || last.lat !== fix.lat || last.lon !== fix.lon) {
+      t.push({ lat: fix.lat, lon: fix.lon });
+      if (t.length > TRAIL_MAX) t.shift();
+    }
+    saveTrackedSnapshot(query, fix, live ? "live" : "lookup", at, t);
     // Persist on each committed fetch; the fix objects themselves are read as current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, q.dataUpdatedAt, posQ.dataUpdatedAt]);
@@ -206,6 +225,7 @@ export function useTrackedFlight(query: string | null): TrackedFlight {
     callsign,
     route,
     lookup,
+    trail: trailRef.current,
     positionSource,
     lastLiveAt: lastKnown.current.snap?.at ?? null,
     lastUpdated: q.dataUpdatedAt || null,

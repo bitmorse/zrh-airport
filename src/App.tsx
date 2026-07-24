@@ -9,6 +9,8 @@ import { StatsModal } from "./components/StatsModal";
 import { AtcComms } from "./components/AtcComms";
 import { SettingsModal } from "./components/SettingsModal";
 import { downloadBlob } from "./lib/download";
+import { etaToDestination } from "./lib/flightEta";
+import { formatEta } from "./lib/format";
 import { buildSessionMcap } from "./lib/mcapSession";
 import { snapshotAircraft, type AircraftSnapshot } from "./data/adsb";
 import { recentCountsByEnd } from "./data/airportStats";
@@ -72,6 +74,21 @@ import {
   SoundOffIcon,
   SoundOnIcon,
 } from "./components/icons";
+
+/** Live countdown to landing for the tracked flight's pinned row — from the flight-status
+ *  estimated arrival (delay-aware), else the great-circle ETA. Formatted like the arrival
+ *  rows (mm:ss / "landing"). Null when there's nothing to count down to. */
+function trackedCountdown(t: TrackedFlight, nowMs: number): { time: string; timeClass: string } | null {
+  const iso = t.lookup?.actualIn ?? t.lookup?.estimatedIn ?? t.lookup?.scheduledIn;
+  let arriveMs = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(arriveMs)) {
+    const eta = etaToDestination(t.aircraft, t.route?.destination, nowMs);
+    arriveMs = eta ? eta.arriveAtMs : NaN;
+  }
+  if (!Number.isFinite(arriveMs)) return null;
+  const remS = (arriveMs - nowMs) / 1000;
+  return { time: formatEta(remS), timeClass: remS <= 90 ? "text-status-cleared" : "text-on-surface" };
+}
 
 /** A short status word for the tracked flight's pinned board row. */
 function trackedBarSecondary(t: TrackedFlight): string {
@@ -240,6 +257,7 @@ export default function App() {
             tracked.callsign ??
             followQuery,
           secondary: trackedBarSecondary(tracked),
+          ...(trackedCountdown(tracked, now) ?? {}),
           selected: selectedHex === trackedHex,
           onLocate: locateTracked,
           onStop: stopTracking,
@@ -304,24 +322,20 @@ export default function App() {
   );
 
   // A short provenance note when the selected flight is the searched one and its position
-  // isn't our own live ADS-B (an AeroAPI fix, a last-seen fix, or an origin guess).
+  // is a guess (a real live/AeroAPI fix needs no note — the pill + source line cover it).
   const estimatedNote = useMemo<string | null>(() => {
     if (selectedHex == null || selectedHex !== trackedHex) return null;
     const src = tracked.positionSource;
-    const status = tracked.lookup?.status ? ` · ${tracked.lookup.status}` : "";
-    if (src === "lookup") return `Position via FlightAware${status}`;
     if (src === "last-seen") {
       const mins = tracked.lastLiveAt ? Math.round((now - tracked.lastLiveAt) / 60000) : null;
-      return mins == null || mins <= 0
-        ? "Estimated — last known position"
-        : `Estimated — last seen ${mins} min ago`;
+      return mins && mins > 0 ? `Est. · last seen ${mins} min ago` : "Est. · last known position";
     }
     if (src === "gate") {
       const gate = tracked.lookup?.gateOrigin;
-      return gate ? `Estimated — parked at gate ${gate}` : "Estimated — parked at the gate";
+      return gate ? `Est. · at gate ${gate}` : "Est. · at the gate";
     }
-    if (src === "origin") return "Estimated — not broadcasting yet, shown at its origin";
-    return null; // live ADS-B — no note
+    if (src === "origin") return "Est. · not departed";
+    return null; // live ADS-B / AeroAPI fix — no note
   }, [selectedHex, trackedHex, tracked.positionSource, tracked.lookup, tracked.lastLiveAt, now]);
 
   // Auto-select an interesting flight when the user has left the selection empty for
@@ -839,7 +853,13 @@ export default function App() {
             selectedHex={selectedHex}
             searchedHex={trackedHex}
             searchEstimated={searchEstimated}
-            trail={selectedHex ? traffic.trailFor(selectedHex) : undefined}
+            trail={
+              selectedHex === trackedHex && trackedHex
+                ? tracked.trail
+                : selectedHex
+                  ? traffic.trailFor(selectedHex)
+                  : undefined
+            }
             userPosition={showLocation || recorder.isRecording ? geo.position : null}
             heading={heading}
             fenceRadiusM={settings.geofenceRadiusM}

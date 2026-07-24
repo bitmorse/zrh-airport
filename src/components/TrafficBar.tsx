@@ -13,6 +13,9 @@ export interface TrackedBar {
   hex: string;
   label: string;
   secondary?: string;
+  /** Countdown to landing (mm:ss / "landing"), matching the arrival rows. */
+  time?: string;
+  timeClass?: string;
   selected: boolean;
   /** Select + re-centre the map on it (works even when it's already selected). */
   onLocate: () => void;
@@ -20,12 +23,16 @@ export interface TrackedBar {
   onStop: () => void;
 }
 
-/** Pinned row for the tracked flight — a fixed anchor to re-find it after panning away
- *  or watching other traffic. Tap to locate/re-centre; ✕ to stop tracking. */
+/**
+ * Pinned row for the tracked flight — same row design as the arrivals/departures (a search
+ * icon marks it as the followed flight), with a live countdown to landing on the right. A
+ * fixed anchor to re-find it after panning away or watching other traffic: tap to
+ * locate/re-centre, ✕ to stop tracking.
+ */
 function TrackedRow({ tracked }: { tracked: TrackedBar }) {
   return (
     <div
-      className={`relative flex items-center gap-2 pr-1.5 pl-3.5 ${
+      className={`relative flex items-center ${
         tracked.selected ? "bg-surface-container" : "bg-surface-container-highest"
       }`}
     >
@@ -35,22 +42,31 @@ function TrackedRow({ tracked }: { tracked: TrackedBar }) {
         onClick={tracked.onLocate}
         aria-pressed={tracked.selected}
         title="Show the tracked flight on the map"
-        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-3.5 text-left"
       >
         <span aria-hidden className="flex items-center text-primary">
-          <SearchIcon size={14} />
+          <SearchIcon size={16} />
         </span>
         <span className="min-w-0 flex-1 truncate text-xs">
           <span className="font-semibold text-on-surface">{tracked.label}</span>
           {tracked.secondary && <span className="text-muted"> · {tracked.secondary}</span>}
         </span>
+        {tracked.time && (
+          <span
+            className={`shrink-0 font-mono text-sm font-semibold tabular-nums ${
+              tracked.timeClass ?? "text-on-surface"
+            }`}
+          >
+            {tracked.time}
+          </span>
+        )}
       </button>
       <button
         type="button"
         onClick={tracked.onStop}
         aria-label="Stop tracking this flight"
         title="Stop tracking"
-        className="shrink-0 p-1.5 text-muted hover:bg-surface-container hover:text-on-surface"
+        className="shrink-0 px-2 py-1.5 text-muted hover:bg-surface-container hover:text-on-surface"
       >
         <CloseIcon size={14} />
       </button>

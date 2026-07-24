@@ -1,4 +1,5 @@
 import type { Aircraft } from "./adsb";
+import type { LatLon } from "../lib/geo";
 import { normalizeQuery } from "./flightQuery";
 
 /**
@@ -18,6 +19,8 @@ export interface TrackedSnapshot {
   /** Epoch ms of the fix. */
   at: number;
   source: TrackedFixSource;
+  /** The flight's recent track (oldest → newest), so it's drawn straight after a reload. */
+  trail: LatLon[];
 }
 
 export function saveTrackedSnapshot(
@@ -25,9 +28,10 @@ export function saveTrackedSnapshot(
   ac: Aircraft,
   source: TrackedFixSource,
   at: number,
+  trail: LatLon[],
 ): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ q: normalizeQuery(query), ac, source, at }));
+    localStorage.setItem(KEY, JSON.stringify({ q: normalizeQuery(query), ac, source, at, trail }));
   } catch {
     /* storage unavailable / full — persistence is best-effort */
   }
@@ -38,10 +42,21 @@ export function loadTrackedSnapshot(query: string): TrackedSnapshot | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
-    const d = JSON.parse(raw) as { q?: string; ac?: Aircraft; source?: string; at?: number };
+    const d = JSON.parse(raw) as {
+      q?: string;
+      ac?: Aircraft;
+      source?: string;
+      at?: number;
+      trail?: LatLon[];
+    };
     if (!d?.ac || d.q !== normalizeQuery(query) || typeof d.at !== "number") return null;
     if (Date.now() - d.at > TTL_MS) return null;
-    return { ac: d.ac, at: d.at, source: d.source === "lookup" ? "lookup" : "live" };
+    return {
+      ac: d.ac,
+      at: d.at,
+      source: d.source === "lookup" ? "lookup" : "live",
+      trail: Array.isArray(d.trail) ? d.trail : [],
+    };
   } catch {
     return null;
   }

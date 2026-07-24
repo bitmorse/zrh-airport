@@ -1,6 +1,5 @@
 import type { Aircraft } from "../data/adsb";
-import { type Airport } from "../data/flightInfo";
-import type { FlightEndpoint, FlightLookup } from "../data/flightLookup";
+import type { FlightLookup } from "../data/flightLookup";
 import type { FlightStatus } from "../domain/flightStatus";
 import { fieldRelation, routeConflict } from "../domain/routeCheck";
 import { useAirport } from "../hooks/useAirport";
@@ -16,11 +15,7 @@ import { formatAltitude, formatSpeed } from "../lib/format";
 import { elapsedSec, reckonAltFt } from "../lib/reckon";
 import { CloseIcon } from "./icons";
 
-/**
- * Live altitude + speed for the selected aircraft, dead-reckoned and refreshed at ~10 Hz.
- * Shows both heights above field: GNSS (geometric — what the GPWS uses) and baro. The
- * phase is shown as a pill in the card header, so it isn't repeated here.
- */
+/** Live altitude + speed, dead-reckoned at ~10 Hz. */
 function MotionReadout({
   ac,
   lastUpdated,
@@ -45,10 +40,8 @@ function MotionReadout({
   } else {
     const gnss = reckon(ac.altGeomFt, fieldElevationFt + geoidFt);
     const baro = reckon(ac.altFt, fieldElevationFt);
-    const parts: string[] = [];
-    if (gnss != null) parts.push(`${formatAltitude(gnss, units)} GNSS`);
-    if (baro != null) parts.push(`${formatAltitude(baro, units)} baro`);
-    altText = parts.length ? parts.join(" · ") : "—";
+    const alt = gnss ?? baro;
+    altText = alt != null ? formatAltitude(alt, units) : "—";
   }
 
   return (
@@ -60,15 +53,14 @@ function MotionReadout({
   );
 }
 
-/** Colour a phase/status pill by the kind of thing the aircraft is doing. Handles both
- *  our live phase words and AeroAPI status strings ("Scheduled", "En Route", …). */
+/** Colour a phase/status pill. Handles our phase words and AeroAPI status strings. */
 function pillClass(label: string): string {
   const l = label.toLowerCase();
   if (/cancel|divert/.test(l)) return "bg-status-alert text-on-primary";
   if (/approach|landing|just landed|arrived/.test(l)) return "bg-status-arrival text-on-primary";
   if (/climb|depart|takeoff/.test(l)) return "bg-status-departure text-on-primary";
   if (/runway|waiting|cleared|en route|airborne/.test(l)) return "bg-status-cleared text-on-primary";
-  return "bg-surface-container text-on-surface-variant"; // scheduled / taxiing / on the ground / unknown
+  return "bg-surface-container text-on-surface-variant"; // scheduled / taxiing / ground / unknown
 }
 
 /** Local HH:MM from an ISO8601 UTC string, or null. */
@@ -84,9 +76,10 @@ function delayMin(sec: number | null | undefined): number | null {
 }
 
 /**
- * The selected aircraft, as a flight-status card: a phase pill, the flight number +
- * aircraft type, a timing headline (ETA to destination, from live groundspeed), the
- * airline + registration, and an origin→dest strip. Route data is from adsbdb (cached).
+ * The selected aircraft as a compact flight-status card: a status pill, the flight number
+ * + type, a delay-aware arrival headline, live altitude/speed, an origin→destination strip
+ * with times, and the airline + the identifiers that aren't already in the header
+ * (callsign, registration). Data: live ADS-B, adsbdb (route), AeroAPI (gate/schedule).
  */
 export function FlightDetails({
   item,
@@ -102,7 +95,7 @@ export function FlightDetails({
   /** Meaningful phase phrase for the selected aircraft (e.g. "just landed"). */
   status: FlightStatus | null;
   lastUpdated: number | null;
-  /** Set when the shown position is a guess (searched flight, not a live fix). */
+  /** Short note when the shown position is a guess (searched flight, not a live fix). */
   estimatedNote?: string | null;
   /** On-request AeroAPI enrichment (gate / status / scheduled times) for a searched flight. */
   lookup?: FlightLookup | null;
@@ -133,40 +126,55 @@ export function FlightDetails({
 
   const { ac, assignment } = item;
   const r = route.data;
-  // Prefer live/adsbdb data; fall back to the AeroAPI lookup so a searched flight that
-  // isn't broadcasting still shows its number, type, airline and registration.
+
+  // Identifiers — each shown once. The header carries the flight number + type; the
+  // callsign (ICAO) and registration go in the identity line below (callsign only when it
+  // differs from the flight number). A synthetic "est-" hex means ac.flight is the query,
+  // not a broadcast callsign, so we take the ICAO from the lookup/route instead.
   const flightNo = r?.flightIata ?? lookup?.identIata ?? ac.flight?.trim() ?? ac.hex.toUpperCase();
   const acType = ac.type ?? lookup?.aircraftType ?? null;
   const airlineName = r?.airlineName ?? lookup?.operator ?? null;
   const registration = ac.registration ?? lookup?.registration ?? null;
-  const pillLabel = lookup?.status ?? status?.label ?? (ac.onGround ? "On ground" : "Airborne");
-  const phaseLabel = status?.label
-    ? status.rwy
-      ? `${status.label} · RWY ${status.rwy}`
-      : status.label
-    : ac.onGround
-      ? "On the ground"
-      : "Airborne";
+  const isSynthetic = ac.hex.startsWith("est-");
+  const callsignIcao =
+    (!isSynthetic && ac.flight?.trim()) || lookup?.identIcao || r?.callsign || null;
 
+  const pillLabel = lookup?.status ?? status?.label ?? (ac.onGround ? "On ground" : "Airborne");
+
+  // Route endpoints + times. Prefer the adsbdb route (nice codes) and the AeroAPI schedule.
+  const oCode = r?.origin?.iata ?? r?.origin?.icao ?? lookup?.origin?.iata ?? lookup?.origin?.icao ?? null;
+  const dCode =
+    r?.destination?.iata ?? r?.destination?.icao ?? lookup?.destination?.iata ?? lookup?.destination?.icao ?? null;
+  const depTime = fmtTime(lookup?.actualOut ?? lookup?.estimatedOut ?? lookup?.scheduledOut);
+  const arrIso = lookup?.actualIn ?? lookup?.estimatedIn ?? lookup?.scheduledIn;
   const eta = etaToDestination(ac, r?.destination, now);
-  const destTime = eta ? localHhmm(eta.arriveAtMs) : null;
-  const headline =
-    eta && r?.destination
-      ? `Arrives ${r.destination.iata ?? r.destination.icao ?? ""} in ${humanDuration(eta.etaSec)}`
-      : scheduleHeadline(lookup) ?? phaseLabel.charAt(0).toUpperCase() + phaseLabel.slice(1);
+  const arrTime = fmtTime(arrIso) ?? (eta ? localHhmm(eta.arriveAtMs) : null);
+  const depDelay = delayMin(lookup?.departureDelay);
+  const arrDelay = delayMin(lookup?.arrivalDelay);
+
+  // Delay-aware arrival headline: prefer the flight-status estimated arrival (accounts for
+  // routing, descent and delays); fall back to the live great-circle ETA, then the phase.
+  const arrMs = arrIso ? Date.parse(arrIso) : NaN;
+  let headline: string;
+  if (dCode && Number.isFinite(arrMs)) {
+    const remS = (arrMs - now) / 1000;
+    headline = lookup?.actualIn
+      ? `Arrived ${dCode}`
+      : remS <= 60
+        ? `Arriving ${dCode}`
+        : `Arrives ${dCode} in ${humanDuration(remS)}`;
+  } else if (eta && dCode) {
+    headline = `Arrives ${dCode} in ${humanDuration(eta.etaSec)}`;
+  } else {
+    const phase = status?.label ?? (ac.onGround ? "on the ground" : "airborne");
+    headline = phase.charAt(0).toUpperCase() + phase.slice(1);
+  }
 
   const conflict = routeConflict(r, iata, icao, fieldRelation(ac, assignment));
 
-  // The distinct identifiers for the collapsible "Details" list. Mode-S only when it's a
-  // real 24-bit hex (a searched-but-not-broadcasting flight uses a synthetic "est-" id).
-  const idFlightNo = r?.flightIata ?? lookup?.identIata ?? null;
-  const idCallsign = ac.flight?.trim() ?? lookup?.identIcao ?? r?.callsign ?? null;
-  const idHex = /^[0-9a-f]{6}$/i.test(ac.hex) ? ac.hex.toUpperCase() : null;
-  const hasIds = !!(idFlightNo || idCallsign || registration || idHex);
-
   return (
     <div className="text-sm">
-      {/* Header: phase pill · flight number + type · close. */}
+      {/* Header: status pill · flight number + type · close. */}
       <div className="flex items-start justify-between gap-2">
         <span
           className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${pillClass(pillLabel)}`}
@@ -190,11 +198,7 @@ export function FlightDetails({
 
       {/* Headline: the timing. */}
       <h2 className="mt-2 text-lg font-semibold leading-tight text-on-surface">{headline}</h2>
-      {estimatedNote && (
-        <p className="mt-1 w-fit border border-dashed border-border px-1.5 py-0.5 text-[11px] text-on-surface-variant">
-          {estimatedNote}
-        </p>
-      )}
+      {estimatedNote && <p className="mt-0.5 text-[11px] text-muted">{estimatedNote}</p>}
       <MotionReadout
         ac={ac}
         lastUpdated={lastUpdated}
@@ -203,16 +207,30 @@ export function FlightDetails({
         units={units}
       />
 
-      {/* Airline · aircraft · registration. */}
-      <p className="mt-1 text-xs">
-        <span className="text-on-surface">{airlineName ?? "Airline unknown"}</span>
-        {(ac.typeDesc || registration) && (
-          <span className="text-muted">
-            {" · "}
-            {[ac.typeDesc ?? acType, registration].filter(Boolean).join(" · ")}
+      {/* Origin → destination with times (no DEPARTS/ARRIVES labels — the arrow says it). */}
+      {(oCode || dCode) && (
+        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2 font-mono text-sm">
+          <span className="whitespace-nowrap">
+            <span className="font-semibold text-status-arrival">{oCode ?? "—"}</span>
+            {depTime && <span className="ml-1.5 text-on-surface-variant">{depTime}</span>}
+            {depDelay != null && <span className="ml-1 text-[11px] text-status-alert">+{depDelay}m</span>}
           </span>
-        )}
-      </p>
+          <span aria-hidden className="text-on-surface-variant">✈</span>
+          <span className="whitespace-nowrap text-right">
+            {arrTime && <span className="mr-1.5 text-status-cleared">{arrTime}</span>}
+            {arrDelay != null && <span className="mr-1 text-[11px] text-status-alert">+{arrDelay}m</span>}
+            <span className="font-semibold text-status-arrival">{dCode ?? "—"}</span>
+          </span>
+        </div>
+      )}
+
+      {conflict && (
+        <p className="mt-2 border-l-2 border-status-departure bg-surface-container-high px-2 py-1 text-[11px] leading-relaxed text-on-surface">
+          {conflict === "departing-inbound-route"
+            ? `Departing ${iata} on the callsign's inbound leg — reused for the turnaround, so this isn't the live destination.`
+            : `Arriving ${iata} on the callsign's outbound leg — may be reused for the turnaround.`}
+        </p>
+      )}
 
       {callout && (
         <p
@@ -223,200 +241,25 @@ export function FlightDetails({
         </p>
       )}
 
-      {/* Schedule (gate/terminal + scheduled vs estimated times) when the AeroAPI lookup
-          is available, else the plain adsbdb origin→dest strip with the live ETA. */}
-      {lookup ? (
-        <Schedule lookup={lookup} />
-      ) : (
-        <div className="mt-3 border-t border-border pt-2">
-          {!callsign ? (
-            <Muted>No callsign broadcast — can’t look up a route.</Muted>
-          ) : route.isLoading ? (
-            <Muted>Looking up route…</Muted>
-          ) : route.isError ? (
-            <Muted>Route lookup unavailable right now.</Muted>
-          ) : !r ? (
-            <Muted>No route on file for this callsign.</Muted>
-          ) : (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <Endpoint airport={r.origin} />
-                <span aria-hidden className="px-2 text-on-surface-variant">✈</span>
-                <Endpoint airport={r.destination} time={destTime} align="right" />
-              </div>
-              {conflict && (
-                <p className="mt-2 border-l-2 border-status-departure bg-surface-container-high px-2 py-1 text-[11px] leading-relaxed text-on-surface">
-                  {conflict === "departing-inbound-route"
-                    ? `Now departing ${iata} — this is the callsign's inbound leg. It's flying out (the callsign is reused for the turnaround), so this isn't the live destination.`
-                    : `Now arriving ${iata} — this is the callsign's outbound leg; it may be reused for the turnaround.`}
-                </p>
-              )}
-            </>
-          )}
-          <p className="mt-2 text-[10px] text-muted">route + ETA are live estimates · adsbdb.com</p>
-        </div>
-      )}
-
-      {/* Collapsible identifier breakdown — the different "names" for this flight/aircraft. */}
-      {hasIds && (
-        <details className="mt-3 border-t border-border pt-2">
-          <summary className="cursor-pointer list-none text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant hover:text-on-surface">
-            Details
-          </summary>
-          <div className="mt-2 space-y-1">
-            <IdRow label="Flight no." sub="IATA · this journey" value={idFlightNo} />
-            <IdRow label="Callsign" sub="ICAO · ATC & ADS-B" value={idCallsign} />
-            <IdRow label="Registration" sub="tail · this airframe" value={registration} highlight />
-            <IdRow label="Mode-S" sub="ICAO hex · this airframe" value={idHex} />
-          </div>
-          <p className="mt-2 text-[10px] text-muted">
-            Flight no. &amp; callsign change each journey; registration &amp; Mode-S stay with the
-            aircraft — search either to follow it across flights.
-          </p>
-        </details>
-      )}
-    </div>
-  );
-}
-
-/** One row of the identifier list: a labelled id with its value (registration highlighted,
- *  since it's the stable per-airframe key). Hidden when the value is unknown. */
-function IdRow({
-  label,
-  sub,
-  value,
-  highlight,
-}: {
-  label: string;
-  sub: string;
-  value: string | null;
-  highlight?: boolean;
-}) {
-  if (!value) return null;
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <span className="shrink-0 text-[11px] text-on-surface-variant">
-        {label} <span className="text-[10px] text-muted">· {sub}</span>
-      </span>
-      <span
-        className={`min-w-0 truncate font-mono text-xs ${
-          highlight ? "font-semibold text-status-arrival" : "text-on-surface"
-        }`}
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
-
-function Endpoint({
-  airport,
-  time,
-  align,
-}: {
-  airport: Airport | null;
-  time?: string | null;
-  align?: "right";
-}) {
-  if (!airport) return <span className="text-muted">—</span>;
-  const right = align === "right";
-  return (
-    <div className={`min-w-0 ${right ? "text-right" : ""}`}>
-      <div className="font-mono">
-        {right && time && <span className="mr-1 text-sm text-status-cleared">{time}</span>}
-        <span className="text-base font-semibold text-status-arrival">
-          {airport.iata ?? airport.icao ?? "??"}
-        </span>
-      </div>
-      <div className="truncate text-[11px] text-on-surface-variant">
-        {airport.municipality ?? airport.name ?? ""}
-      </div>
-    </div>
-  );
-}
-
-function Muted({ children }: { children: React.ReactNode }) {
-  return <p className="text-xs text-muted">{children}</p>;
-}
-
-/** A concise timing headline from the AeroAPI schedule (used when there's no live ETA). */
-function scheduleHeadline(lookup: FlightLookup | null | undefined): string | null {
-  if (!lookup) return null;
-  const code = (e: FlightEndpoint | null) => e?.iata ?? e?.icao ?? "";
-  const arr = lookup.actualIn ?? lookup.estimatedIn ?? lookup.scheduledIn;
-  const dep = lookup.actualOut ?? lookup.estimatedOut ?? lookup.scheduledOut;
-  if ((lookup.actualIn || /arrived/i.test(lookup.status ?? "")) && fmtTime(arr)) {
-    return `Arrived ${code(lookup.destination)} ${fmtTime(arr)}`;
-  }
-  if (fmtTime(dep) && (lookup.progressPercent ?? 0) < 100) {
-    const dm = delayMin(lookup.departureDelay);
-    return `Departs ${code(lookup.origin)} ${fmtTime(dep)}${dm ? ` · ${dm} min late` : ""}`;
-  }
-  return null;
-}
-
-/** The AeroAPI schedule: a departure and an arrival row, each with gate/terminal and the
- *  scheduled time struck through when a newer estimate/actual differs, plus any delay. */
-function Schedule({ lookup }: { lookup: FlightLookup }) {
-  return (
-    <div className="mt-3 border-t border-border pt-2 text-xs">
-      <SchedRow
-        label="Departs"
-        ep={lookup.origin}
-        gate={lookup.gateOrigin}
-        terminal={lookup.terminalOrigin}
-        scheduled={lookup.scheduledOut}
-        estimated={lookup.actualOut ?? lookup.estimatedOut}
-        delaySec={lookup.departureDelay}
-      />
-      <SchedRow
-        label="Arrives"
-        ep={lookup.destination}
-        gate={lookup.gateDestination}
-        terminal={lookup.terminalDestination}
-        scheduled={lookup.scheduledIn}
-        estimated={lookup.actualIn ?? lookup.estimatedIn}
-        delaySec={lookup.arrivalDelay}
-      />
-      <p className="mt-2 text-[10px] text-muted">gate + schedule · FlightAware (may change)</p>
-    </div>
-  );
-}
-
-function SchedRow({
-  label,
-  ep,
-  gate,
-  terminal,
-  scheduled,
-  estimated,
-  delaySec,
-}: {
-  label: string;
-  ep: FlightEndpoint | null;
-  gate: string | null;
-  terminal: string | null;
-  scheduled: string | null;
-  estimated: string | null;
-  delaySec: number | null;
-}) {
-  const s = fmtTime(scheduled);
-  const e = fmtTime(estimated);
-  const changed = e != null && e !== s;
-  const dm = delayMin(delaySec);
-  const place = [ep?.iata ?? ep?.icao ?? "—", gate && `gate ${gate}`, terminal && `T${terminal}`]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <div className="flex items-baseline justify-between gap-2 py-0.5 font-mono">
-      <span className="shrink-0 text-[11px] uppercase tracking-wide text-on-surface-variant">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-on-surface">{place}</span>
-      <span className="shrink-0">
-        {s && <span className={changed ? "text-muted line-through" : "text-on-surface"}>{s}</span>}
-        {changed && <span className="ml-1 text-status-cleared">{e}</span>}
-        {!s && !e && <span className="text-muted">—</span>}
-        {dm ? <span className="ml-1 text-status-alert">+{dm}m</span> : null}
-      </span>
+      {/* Identity: airline + the ids not already in the header (callsign, registration). */}
+      <p className="mt-3 border-t border-border pt-2 text-xs text-on-surface">
+        {airlineName ?? "Airline unknown"}
+        {callsignIcao && callsignIcao !== flightNo && (
+          <span className="text-muted">
+            {" · "}
+            <span className="font-mono text-on-surface-variant">{callsignIcao}</span>
+          </span>
+        )}
+        {registration && (
+          <span className="text-muted">
+            {" · reg "}
+            <span className="font-mono font-semibold text-status-arrival">{registration}</span>
+          </span>
+        )}
+      </p>
+      <p className="mt-1 text-[10px] text-muted">
+        {lookup ? "gate + schedule · FlightAware" : "route · adsbdb"} · live estimates
+      </p>
     </div>
   );
 }
