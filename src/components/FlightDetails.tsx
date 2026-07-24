@@ -257,9 +257,7 @@ export function FlightDetails({
           </span>
         )}
       </p>
-      <p className="mt-1 text-[10px] text-muted">
-        {lookup ? "gate + schedule · FlightAware" : "route · adsbdb"} · live estimates
-      </p>
+      <p className="mt-1 text-[10px] text-muted">via {lookup ? "FlightAware" : "adsbdb"}</p>
     </div>
   );
 }
