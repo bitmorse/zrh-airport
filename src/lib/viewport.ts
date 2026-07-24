@@ -19,7 +19,7 @@ const META_HALF = 0.5 + REGIONAL_PAN; // half-extent of the pannable meta-world,
 // Zoom 1 = the ±field world (~56 km across, long finals visible). Below 1 opens the
 // regional view; MIN_ZOOM frames the whole regional basemap. `reset()` returns to 1.
 export const MIN_ZOOM = 1 / (2 * META_HALF);
-export const MAX_ZOOM = 32; // close runway detail
+export const MAX_ZOOM = 64; // close stand/runway detail (zoom right in on individual gates)
 /** Default zoom: frames the runways (~14 km view) like the original map. */
 export const DEFAULT_ZOOM = 4;
 /**

@@ -11,10 +11,12 @@ import { projectToSvg } from "../lib/projection";
 // (a searched flight's actual gate is named in its card instead). Hidden below the field
 // view so the regional zoom-out stays clean.
 const DOTS_MIN_ZOOM = 2;
-// ~21 m radius in world terms (0.07 px/m): visible as a stand mark up close, a faint
-// speck at the field overview. Opaque so overlapping neighbours read as one apron shape
-// instead of stacking into dark blotches.
-const DOT_R = 1.5;
+// ~7 m radius in world terms (0.07 px/m) — smaller than the ~30–50 m gap between real
+// stands, so dots stay separate at every zoom instead of clumping (only OSM's handful of
+// near-coincident nodes, a few metres apart, still merge). Being true-to-scale they're a
+// sub-pixel speck at the field overview and grow into clear stand marks as you zoom in
+// (MAX_ZOOM now goes right in). Opaque so any overlap reads as one shape, not a dark blob.
+const DOT_R = 0.5;
 
 /**
  * Plots the airport's gates/stands (OSM `aeroway=gate`, baked to gates.json) as subtle
