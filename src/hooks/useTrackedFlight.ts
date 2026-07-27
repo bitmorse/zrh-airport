@@ -88,15 +88,18 @@ function synthetic(id: string, lat: number, lon: number, over: Partial<Aircraft>
   };
 }
 
-/** The designator to look up on AeroAPI: the resolved callsign, else the searched flight
- *  number **or registration** (AeroAPI resolves a tail number too, dashless — so a reg
- *  search gets the same gate/schedule/status enrichment as a flight-number search). A raw
- *  hex isn't a valid ident, so those still don't trigger a (paid) lookup. */
+/** The designator to look up on AeroAPI. Prefer **what the user searched** — a flight
+ *  number or registration pins the exact leg on FlightAware (which resolves an IATA/ICAO
+ *  flight number or a dashless tail). The ADS-B *broadcast* callsign is only a fallback (for
+ *  a hex search): it can differ from the marketing flight number and map to a *different*
+ *  leg in the schedule DB (e.g. LH1285 broadcasts DLH3RJ, which resolves to another flight),
+ *  enriching the card with the wrong route. A raw hex isn't a valid ident. */
 export function lookupIdent(query: string | null, callsign: string | null): string | null {
-  if (callsign) return callsign;
-  if (!query) return null;
-  const kind = classifyQuery(query);
-  return kind === "flight" || kind === "reg" ? normalizeQuery(query) : null;
+  if (query) {
+    const kind = classifyQuery(query);
+    if (kind === "flight" || kind === "reg") return normalizeQuery(query);
+  }
+  return callsign ?? null;
 }
 
 /**

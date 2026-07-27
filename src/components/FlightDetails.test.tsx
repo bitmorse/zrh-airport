@@ -123,12 +123,11 @@ describe("FlightDetails route sanity-check", () => {
     expect(screen.getByText(/FlightAware/)).toBeInTheDocument(); // source line
   });
 
-  it("counts down to the runway (live ADS-B), not the gate, for a flight on approach", () => {
-    // Route destination with coordinates so the live ETA to the field can be computed.
-    h.route = { ...madToZrh, destination: { ...madToZrh.destination, lat: 47.4647, lon: 8.5492 } };
-    const base = item(-700).ac;
-    const ac: Aircraft = { ...base, lat: 47.55, lon: 8.6, gs: 150, track: 200 }; // ~5 NM out
-    const gateIso = new Date(Date.now() + 12 * 60_000).toISOString(); // gate/block-in ~12 min later
+  it("counts down to the runway (wheels-on), not the gate, for a searched flight on approach", () => {
+    h.route = null; // off-radar searched flight: FlightAware is the source, not adsbdb
+    const ac: Aircraft = { ...item(-700).ac, gs: 150 }; // airborne
+    const onIso = new Date(Date.now() + 2 * 60_000).toISOString(); // wheels-on ~2 min
+    const inIso = new Date(Date.now() + 14 * 60_000).toISOString(); // gate/block-in ~14 min
     render(
       <AirportContext.Provider value={AP}>
         <FlightDetails
@@ -139,8 +138,10 @@ describe("FlightDetails route sanity-check", () => {
           lookup={{
             destination: { icao: "LSZH", iata: "ZRH", name: "Zurich", city: "Zurich" },
             gateDestination: "A34",
-            scheduledIn: gateIso,
-            estimatedIn: gateIso,
+            scheduledOn: onIso,
+            estimatedOn: onIso,
+            scheduledIn: inIso,
+            estimatedIn: inIso,
           } as unknown as Parameters<typeof FlightDetails>[0]["lookup"]}
           cockpitActive={false}
           cockpitAudio={false}
@@ -148,11 +149,48 @@ describe("FlightDetails route sanity-check", () => {
         />
       </AirportContext.Provider>,
     );
-    // Headline is the touchdown countdown (a couple of minutes), never the ~12 min gate time.
+    // Headline counts down to the ~2 min touchdown, never the ~14 min gate time.
     expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/Land(s|ing) ZRH/);
     expect(screen.queryByText(/Arrives ZRH in/)).toBeNull();
     // The gate/block-in time is still shown, explicitly labelled as the gate.
     expect(screen.getByText(/gate A34/i)).toBeInTheDocument();
+  });
+
+  it("takes a searched flight's route from FlightAware, not adsbdb's broadcast-callsign leg", () => {
+    // adsbdb returns the WRONG leg for the broadcast callsign (HEL→MUC); FlightAware, queried
+    // by the flight number, has the correct ATH→FRA. The card must show FlightAware's.
+    h.route = {
+      callsign: "DLH3RJ",
+      flightIata: "LH3RJ",
+      airlineName: "Wrong Airline",
+      origin: { iata: "HEL", icao: "EFHK", name: null, municipality: "Helsinki", countryIso: "FI" },
+      destination: { iata: "MUC", icao: "EDDM", name: null, municipality: "Munich", countryIso: "DE" },
+    };
+    const ac: Aircraft = { ...item(0).ac, flight: "DLH3RJ", gs: 0 };
+    render(
+      <AirportContext.Provider value={AP}>
+        <FlightDetails
+          item={{ ac, assignment: null }}
+          status={{ label: null }}
+          lastUpdated={Date.now()}
+          lookup={{
+            identIata: "LH1285",
+            operator: "Lufthansa",
+            origin: { icao: "LGAV", iata: "ATH", name: "Athens", city: "Athens" },
+            destination: { icao: "EDDF", iata: "FRA", name: "Frankfurt", city: "Frankfurt" },
+          } as unknown as Parameters<typeof FlightDetails>[0]["lookup"]}
+          cockpitActive={false}
+          cockpitAudio={false}
+          onClear={() => {}}
+        />
+      </AirportContext.Provider>,
+    );
+    expect(screen.getByText("ATH")).toBeInTheDocument();
+    expect(screen.getByText("FRA")).toBeInTheDocument();
+    expect(screen.getByText("LH1285")).toBeInTheDocument(); // header flight number, not LH3RJ
+    expect(screen.queryByText("HEL")).toBeNull();
+    expect(screen.queryByText("MUC")).toBeNull();
+    expect(screen.queryByText("LH3RJ")).toBeNull();
   });
 
   it("reads a stopped fix as on the ground, not 'Airborne', despite a stale on-ground flag", () => {

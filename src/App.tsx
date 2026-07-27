@@ -94,14 +94,16 @@ function trackedCountdown(t: TrackedFlight, nowMs: number): { time: string; time
   return { time: formatEta(remS), timeClass: remS <= 90 ? "text-status-cleared" : "text-on-surface" };
 }
 
-/** "VIE→ATH" from the tracked flight's route (adsbdb, else the AeroAPI lookup). */
+/** "VIE→ATH" from the tracked flight's plan. FlightAware first (authoritative for the
+ *  searched leg), adsbdb only as a fallback — adsbdb keys on the broadcast callsign, which
+ *  can map to a different leg than the flight number the user searched. */
 function trackedRouteText(t: TrackedFlight): string | null {
-  const o = t.route?.origin?.iata ?? t.route?.origin?.icao ?? t.lookup?.origin?.iata ?? t.lookup?.origin?.icao;
+  const o = t.lookup?.origin?.iata ?? t.lookup?.origin?.icao ?? t.route?.origin?.iata ?? t.route?.origin?.icao;
   const d =
-    t.route?.destination?.iata ??
-    t.route?.destination?.icao ??
     t.lookup?.destination?.iata ??
-    t.lookup?.destination?.icao;
+    t.lookup?.destination?.icao ??
+    t.route?.destination?.iata ??
+    t.route?.destination?.icao;
   return o && d ? `${o}→${d}` : null;
 }
 

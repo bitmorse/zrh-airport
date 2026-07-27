@@ -145,13 +145,24 @@ export function FlightDetails({
   const { ac, assignment } = item;
   const r = route.data;
 
+  // For a searched flight, FlightAware (`lookup`, queried by the flight number the user
+  // typed) is the authoritative plan; adsbdb (`r`) is keyed on the *broadcast* callsign,
+  // which can resolve to a different leg, so it's only trusted when there's no lookup (a
+  // plain tapped flight). This flips the source priority whenever a lookup is present.
+  const searched = !!lookup;
+
   // Identifiers — each shown once. The header carries the flight number + type; the
   // callsign (ICAO) and registration go in the identity line below (callsign only when it
   // differs from the flight number). A synthetic "est-" hex means ac.flight is the query,
   // not a broadcast callsign, so we take the ICAO from the lookup/route instead.
-  const flightNo = r?.flightIata ?? lookup?.identIata ?? ac.flight?.trim() ?? ac.hex.toUpperCase();
+  const flightNo =
+    (searched ? lookup?.identIata : r?.flightIata) ??
+    lookup?.identIata ??
+    r?.flightIata ??
+    ac.flight?.trim() ??
+    ac.hex.toUpperCase();
   const acType = ac.type ?? lookup?.aircraftType ?? null;
-  const airlineName = r?.airlineName ?? lookup?.operator ?? null;
+  const airlineName = (searched ? lookup?.operator : r?.airlineName) ?? r?.airlineName ?? lookup?.operator ?? null;
   const registration = ac.registration ?? lookup?.registration ?? null;
   const isSynthetic = ac.hex.startsWith("est-");
   const callsignIcao =
@@ -163,10 +174,15 @@ export function FlightDetails({
   const grounded = ac.onGround || (ac.gs != null && ac.gs < 30);
   const pillLabel = lookup?.status ?? status?.label ?? (grounded ? "On ground" : "Airborne");
 
-  // Route endpoints + times. Prefer the adsbdb route (nice codes) and the AeroAPI schedule.
-  const oCode = r?.origin?.iata ?? r?.origin?.icao ?? lookup?.origin?.iata ?? lookup?.origin?.icao ?? null;
-  const dCode =
-    r?.destination?.iata ?? r?.destination?.icao ?? lookup?.destination?.iata ?? lookup?.destination?.icao ?? null;
+  // Route endpoints + times. A searched flight's origin/destination come from FlightAware;
+  // a tapped flight's from adsbdb. Times/gates are FlightAware-only regardless. The endpoints
+  // are read into locals first (both sources), then ordered by `searched`.
+  const fa = { o: lookup?.origin, d: lookup?.destination };
+  const ad = { o: r?.origin, d: r?.destination };
+  const code = (e: { iata?: string | null; icao?: string | null } | null | undefined) =>
+    e?.iata ?? e?.icao ?? null;
+  const oCode = searched ? code(fa.o) ?? code(ad.o) : code(ad.o) ?? code(fa.o);
+  const dCode = searched ? code(fa.d) ?? code(ad.d) : code(ad.d) ?? code(fa.d);
   const depTime = fmtTime(lookup?.actualOut ?? lookup?.estimatedOut ?? lookup?.scheduledOut);
 
   // Two distinct arrival moments — FlightAware "…On" is wheels-on (touchdown); "…In" is
@@ -175,8 +191,10 @@ export function FlightDetails({
   const onIso = lookup?.actualOn ?? lookup?.estimatedOn ?? lookup?.scheduledOn;
   const inIso = lookup?.actualIn ?? lookup?.estimatedIn ?? lookup?.scheduledIn;
   // Live ADS-B ETA to the field — freshest touchdown estimate, so it wins over the schedule
-  // (the data-priority the radar earns), and matches the board's arrival countdown.
-  const landEta = etaToDestination(ac, r?.destination, now);
+  // (the data-priority the radar earns), and matches the board's arrival countdown. Skipped
+  // for a searched flight: its only coordinates come from adsbdb's broadcast-callsign route,
+  // which can be the wrong leg, so we lean on FlightAware's wheels-on estimate instead.
+  const landEta = searched ? null : etaToDestination(ac, r?.destination, now);
   const onMs = onIso ? Date.parse(onIso) : NaN;
   const inMs = inIso ? Date.parse(inIso) : NaN;
   const depDelay = delayMin(lookup?.departureDelay);
